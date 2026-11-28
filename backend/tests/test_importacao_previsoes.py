@@ -1,4 +1,4 @@
-"""Importação da planilha de acompanhamento (previsão semanal "In Natura kg").
+"""Importação da planilha de acompanhamento (previsão semanal, colunas em amarelo).
 
 As planilhas são montadas aqui, com números fictícios, no mesmo layout das abas
 de erva do "Acompanhamento Produção de Ervas". Nenhum arquivo real entra no
@@ -12,6 +12,7 @@ from io import BytesIO
 
 import pytest
 from openpyxl import Workbook
+from openpyxl.styles import PatternFill
 
 from app.importacao.planilha_acompanhamento import (
     ErroPlanilha,
@@ -27,6 +28,8 @@ ABA = "Agro - Erva sintética A"
 NOV, DEZ, JAN = datetime(2026, 11, 1), datetime(2026, 12, 1), datetime(2027, 1, 1)
 # (mês, semana, kg): W48 = 23/11 (travada), W49 = 30/11, W50 = 07/12, W51 = 14/12
 PADRAO = [(NOV, "W48", 300), (DEZ, "W49", 1000), (DEZ, "W50", 0), (DEZ, "W51", 2000)]
+# Fundo das colunas "PREENCHER" na planilha da fazenda
+AMARELO = PatternFill(fill_type="solid", fgColor="FFFFFFCC")
 
 
 def planilha(
@@ -35,8 +38,10 @@ def planilha(
     aba: str = ABA,
     coluna_kg: str = "In Natura kg",
     antes: tuple[tuple[str, str], ...] = (),
+    amarela: bool = True,
 ) -> bytes:
-    """Monta um .xlsx no layout do acompanhamento: bloco Planejado e bloco Realizado.
+    """Monta um .xlsx no layout das abas de camomila/picão/salsa: bloco Planejado com
+    "In Natura kg" em amarelo ("PREENCHER") e bloco Realizado ao lado (ignorado).
 
     `antes`: abas criadas antes da aba de erva, como (nome, estado), ex.: ("2022", "hidden").
     """
@@ -57,6 +62,8 @@ def planilha(
         folha.cell(i, 2, mes)
         folha.cell(i, 3, semana)
         folha.cell(i, 4, kg)
+        if amarela:
+            folha.cell(i, 4).fill = AMARELO
         acumulado += kg if isinstance(kg, (int, float)) else 0
         folha.cell(i, 5, acumulado)  # acumulado não vira previsão
         folha.cell(i, 13, mes)
@@ -65,6 +72,46 @@ def planilha(
     saida = BytesIO()
     livro.save(saida)
     return saida.getvalue()
+
+
+def planilha_agriao(linhas) -> bytes:
+    """Layout da aba do agrião: o Planejado ("Volume (kg)") é o plano antigo, sem
+    amarelo; a previsão está no bloco à direita, em "Volume Fazenda" e "Volume
+    ProCompet" (amarelas), com a data real da semana em "Mês" e o rótulo da semana
+    deslocado uma semana em relação à ISO (como na planilha da fazenda).
+
+    `linhas`: (segunda-feira, rótulo deslocado, kg do plano antigo, kg Fazenda, kg ProCompet).
+    """
+    livro = Workbook()
+    folha = livro.active
+    folha.title = "Agro-Proc - Erva sintética A"
+    folha.cell(3, 16, "PREENCHER ESTA COLUNA")
+    cabecalho = {2: "Mês", 3: "Semana", 4: "Volume (kg)", 5: "Acumulado (kg)",
+                 12: "Mês", 13: "Semana", 14: "", 15: "Volume Atualizado", 16: "Volume Fazenda",
+                 17: "Volume ProCompet", 18: "Acumulado (kg)"}
+    for coluna, titulo in cabecalho.items():
+        folha.cell(5, coluna, titulo)
+    for i, (segunda, rotulo, antigo, fazenda, procompet) in enumerate(linhas, start=6):
+        folha.cell(i, 2, datetime(segunda.year, segunda.month, 1))  # marcador de mês do Planejado
+        folha.cell(i, 3, rotulo)
+        folha.cell(i, 4, antigo)
+        folha.cell(i, 12, datetime(segunda.year, segunda.month, segunda.day))
+        folha.cell(i, 13, rotulo)
+        folha.cell(i, 15, 99999)  # não amarela: ignorada
+        folha.cell(i, 16, fazenda).fill = AMARELO
+        folha.cell(i, 17, procompet).fill = AMARELO
+    saida = BytesIO()
+    livro.save(saida)
+    return saida.getvalue()
+
+
+# Semanas reais de segunda (30/11, 07/12, 14/12) com o rótulo deslocado (W48, W49, W50)
+AGRIAO = [
+    (date(2026, 11, 23), "W47", 0, 900, "-"),  # semana travada; "-" = nada
+    (date(2026, 11, 30), "W48", 4015, 5400, 800),
+    (date(2026, 12, 7), "W49", 0, 4800, 800),
+    (date(2026, 12, 14), "W50", 0, 8400, 0),
+]
 
 
 def enviar(cliente, conteudo: bytes, *, confirmar=False, usuario=PCP, nome="acompanhamento.xlsx", **campos):
@@ -95,8 +142,9 @@ def test_le_semanas_in_natura_e_ignora_zeros_acumulados_e_realizado():
 
     lida = ler_aba(planilha(linhas), ABA)
 
-    assert lida.coluna_kg == "In Natura kg"
-    assert [(s.semana, s.kg, s.linha, s.coluna) for s in lida.semanas] == [
+    (serie,) = lida.series
+    assert (serie.cabecalho, serie.coluna, serie.origem) == ("In Natura kg", "D", None)
+    assert [(s.semana, s.kg, s.linha, s.coluna) for s in serie.semanas] == [
         (date(2026, 11, 23), Decimal(300), 28, "D"),
         (date(2026, 11, 30), Decimal(1000), 29, "D"),
         (date(2026, 12, 14), Decimal(2000), 31, "D"),
@@ -117,7 +165,7 @@ def test_semana_vira_segunda_feira_iso_no_ano_mais_perto_do_mes():
         (datetime(2027, 1, 27), 5, 60),  # data real no meio da semana: vale a segunda
     ]
 
-    semanas = [s.semana for s in ler_aba(planilha(linhas), ABA).semanas]
+    semanas = [s.semana for s in ler_aba(planilha(linhas), ABA).series[0].semanas]
 
     assert semanas == [
         date(2025, 12, 29), date(2026, 2, 9), date(2026, 12, 28), date(2027, 1, 11),
@@ -125,10 +173,37 @@ def test_semana_vira_segunda_feira_iso_no_ano_mais_perto_do_mes():
     ]
 
 
-def test_aceita_volume_kg_da_aba_do_agriao():
-    lida = ler_aba(planilha(coluna_kg="Volume (kg)", aba="Agro-Proc - Agrião"), "Agro-Proc - Agrião")
-    assert lida.coluna_kg == "Volume (kg)"
-    assert len(lida.semanas) == 3
+def test_agriao_le_fazenda_e_procompet_amarelas_pela_data_real():
+    lida = ler_aba(planilha_agriao(AGRIAO), "Agro-Proc - Erva sintética A")
+
+    assert lida.erros == []
+    fazenda, procompet = lida.series
+    assert (fazenda.coluna, fazenda.cabecalho, fazenda.origem) == ("P", "Volume Fazenda", "fazenda_propria")
+    assert (procompet.coluna, procompet.cabecalho, procompet.origem) == ("Q", "Volume ProCompet", "procompete")
+    # Vale a data real da coluna "Mês" do bloco, não o rótulo deslocado; o
+    # "Volume (kg)" do Planejado (plano antigo, sem amarelo) não é lido
+    assert [(s.semana, s.kg) for s in fazenda.semanas] == [
+        (date(2026, 11, 23), 900), (date(2026, 11, 30), 5400), (date(2026, 12, 7), 4800),
+        (date(2026, 12, 14), 8400),
+    ]
+    assert [(s.semana, s.kg) for s in procompet.semanas] == [(date(2026, 11, 30), 800), (date(2026, 12, 7), 800)]
+
+
+def test_bloco_de_datas_reais_aceita_segunda_que_cai_no_dia_1():
+    linhas = [
+        (date(2027, 1, 25), "W4", 0, 100, 0),
+        (date(2027, 2, 1), "W5", 0, 200, 0),  # segunda-feira no dia 1: data real, não marcador
+        (date(2027, 2, 8), "W6", 0, 300, 0),
+    ]
+    (fazenda, _) = ler_aba(planilha_agriao(linhas), "Agro-Proc - Erva sintética A").series
+    assert [s.semana for s in fazenda.semanas] == [date(2027, 1, 25), date(2027, 2, 1), date(2027, 2, 8)]
+
+
+def test_sem_coluna_amarela_le_in_natura_e_avisa():
+    lida = ler_aba(planilha(amarela=False), ABA)
+    (serie,) = lida.series
+    assert serie.cabecalho == "In Natura kg" and len(serie.semanas) == 3
+    assert lida.avisos[0].startswith('Nenhuma coluna em amarelo ("PREENCHER") nesta aba')
 
 
 def test_linha_sem_mes_usa_a_vizinha_e_avisa():
@@ -136,7 +211,7 @@ def test_linha_sem_mes_usa_a_vizinha_e_avisa():
 
     lida = ler_aba(planilha(linhas), ABA)
 
-    assert [s.semana for s in lida.semanas] == [date(2026, 11, 9), date(2026, 11, 23), date(2026, 11, 30)]
+    assert [s.semana for s in lida.series[0].semanas] == [date(2026, 11, 9), date(2026, 11, 23), date(2026, 11, 30)]
     assert lida.erros == []
     assert lida.avisos == ["Linha 28: sem mês; semana W46 entendida como 09/11/2026 pela linha 30"]
 
@@ -184,7 +259,7 @@ def test_numeros_fora_da_coluna_viram_erro_da_celula(valor, mensagem):
 
 
 def test_kg_e_arredondado_para_a_precisao_da_coluna():
-    (semana,) = ler_aba(planilha([(DEZ, "W49", 12.34567)]), ABA).semanas
+    (semana,) = ler_aba(planilha([(DEZ, "W49", 12.34567)]), ABA).series[0].semanas
     assert semana.kg == Decimal("12.346")
 
 
@@ -233,6 +308,8 @@ def test_previa_nao_grava_e_sugere_erva_origem_e_aba(cliente, db):
     assert (corpo["aba"], corpo["abas"]) == (ABA, ["Dados BI", ABA])
     assert (corpo["erva_sugerida_id"], corpo["erva_id"]) == (1, 1)
     assert (corpo["origem_sugerida"], corpo["origem"]) == ("fazenda_propria", "fazenda_propria")
+    assert corpo["colunas"] == [{"coluna": "D", "cabecalho": "In Natura kg", "origem": "fazenda_propria"}]
+    assert corpo["origem_necessaria"] is True
     # W48 já travou: não é criada, só avisada; W49 e W51 seriam criadas
     assert [(l["semana"], float(l["kg_fresco"])) for l in corpo["criar"]] == [
         ("2026-11-30", 1000), ("2026-12-14", 2000),
@@ -332,6 +409,43 @@ def test_com_erro_na_planilha_nada_e_gravado(cliente, db):
     assert previsoes(db) == []
 
 
+def test_agriao_importa_uma_previsao_por_origem_sem_escolher_origem(cliente, db):
+    conteudo = planilha_agriao(AGRIAO)
+    aba = "Agro-Proc - Erva sintética A"
+
+    previa = enviar(cliente, conteudo, aba=aba).json()
+    assert previa["origem_necessaria"] is False
+    assert [(c["coluna"], c["origem"]) for c in previa["colunas"]] == [("P", "fazenda_propria"), ("Q", "procompete")]
+    assert not any("Escolha a origem" in a for a in previa["avisos"])
+    # A semana travada (23/11) é avisada com a origem da série
+    assert any(a.startswith("Fazenda Própria (Volume Fazenda): 1 semana(s) que já começaram") for a in previa["avisos"])
+
+    resposta = enviar(cliente, conteudo, confirmar=True, aba=aba, erva_id=1)  # sem origem
+    assert resposta.status_code == 200
+    assert previsoes(db) == [
+        (date(2026, 11, 30), Decimal(800), Origem.PROCOMPETE, True),
+        (date(2026, 11, 30), Decimal(5400), Origem.FAZENDA_PROPRIA, True),
+        (date(2026, 12, 7), Decimal(800), Origem.PROCOMPETE, True),
+        (date(2026, 12, 7), Decimal(4800), Origem.FAZENDA_PROPRIA, True),
+        (date(2026, 12, 14), Decimal(8400), Origem.FAZENDA_PROPRIA, True),
+    ]
+
+    # Reimportar com o ProCompet de 14/12 preenchido: só ele é criado
+    revisada = [*AGRIAO[:3], (date(2026, 12, 14), "W50", 0, 8400, 650)]
+    corpo = enviar(cliente, planilha_agriao(revisada), confirmar=True, aba=aba, erva_id=1).json()
+    assert [(l["semana"], l["origem"], float(l["kg_fresco"])) for l in corpo["criar"]] == [
+        ("2026-12-14", "procompete", 650),
+    ]
+    assert corpo["alterar"] == [] and corpo["remover"] == []
+
+
+def test_coluna_in_natura_exige_origem_para_aplicar(cliente):
+    conteudo = planilha(aba="Agro-Proc - Erva sintética A")  # nome não indica a origem
+    resposta = enviar(cliente, conteudo, confirmar=True, aba="Agro-Proc - Erva sintética A", erva_id=1)
+    assert resposta.status_code == 422
+    assert resposta.json()["detail"] == "Escolha a origem desta aba"
+
+
 @pytest.mark.parametrize("usuario", [FONTE_A, CONSULTA])
 def test_exige_permissao_de_gerenciar_previsoes(cliente, usuario):
     assert enviar(cliente, planilha(), usuario=usuario).status_code == 403
@@ -349,6 +463,6 @@ def test_pedidos_invalidos(cliente, campos, nome, status):
     assert enviar(cliente, planilha(), nome=nome, **campos).status_code == status
 
 
-def test_aplicar_exige_aba_erva_e_origem(cliente):
-    resposta = enviar(cliente, planilha(), confirmar=True, aba=ABA, erva_id=1)
-    assert resposta.status_code == 422
+def test_aplicar_exige_aba_e_erva(cliente):
+    assert enviar(cliente, planilha(), confirmar=True, aba=ABA).status_code == 422
+    assert enviar(cliente, planilha(), confirmar=True, erva_id=1).status_code == 422

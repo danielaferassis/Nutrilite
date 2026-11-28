@@ -574,10 +574,19 @@ class LinhaImportacaoPrevisao(BaseModel):
     """Uma previsão semanal que a importação cria, altera ou remove."""
 
     semana: date
+    origem: Origem
     kg_fresco: Decimal | None  # kg novo (None ao remover)
     kg_atual: Decimal | None = None  # kg que está no sistema (alterar/remover)
     previsao_id: int | None = None  # previsão existente (alterar/remover)
     linha: int | None = None  # linha da planilha (criar/alterar)
+
+
+class ColunaImportacao(BaseModel):
+    """Uma coluna em amarelo ("PREENCHER") lida da aba."""
+
+    coluna: str  # letra, ex.: "P"
+    cabecalho: str  # ex.: "Volume Fazenda"
+    origem: Origem | None  # None = falta escolher a origem da aba
 
 
 class ImportacaoPrevisoesRead(BaseModel):
@@ -586,11 +595,13 @@ class ImportacaoPrevisoesRead(BaseModel):
     aplicada: bool
     abas: list[str]  # só as abas visíveis
     aba: str
-    coluna_kg: str | None  # cabeçalho lido como kg in natura, ex.: "In Natura kg"
+    colunas: list[ColunaImportacao]  # as colunas em amarelo lidas, cada uma com a sua origem
     erva_sugerida_id: int | None  # erva cadastrada que bate com o nome da aba
     erva_id: int | None  # erva usada na comparação (None = falta escolher)
+    # Alguma coluna ("In Natura kg") não define a origem: vale a da aba ou a escolhida
+    origem_necessaria: bool
     origem_sugerida: Origem | None  # pelo nome da aba ("Pesquisa" = P&D); None = escolher
-    origem: Origem
+    origem: Origem | None  # usada nas colunas sem origem própria (None = falta escolher)
     de: date | None  # 1ª e última semana da aba: só esse período é sincronizado
     ate: date | None
     total_kg: Decimal  # soma das semanas da aba

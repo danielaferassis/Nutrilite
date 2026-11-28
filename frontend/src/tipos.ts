@@ -212,6 +212,7 @@ export interface Previsao {
 /** Previsão semanal que a importação da planilha cria, altera ou remove. */
 export interface LinhaImportacaoPrevisao {
   semana: string;
+  origem: Origem;
   /** kg novo (null ao remover). */
   kg_fresco: string | null;
   /** kg que está no sistema (alterar/remover). */
@@ -227,14 +228,17 @@ export interface ImportacaoPrevisoes {
   /** Só as abas visíveis. */
   abas: string[];
   aba: string;
-  /** Cabeçalho lido como kg in natura, ex.: "In Natura kg". */
-  coluna_kg: string | null;
+  /** As colunas em amarelo ("PREENCHER") lidas, cada uma com a sua origem (null = falta escolher). */
+  colunas: { coluna: string; cabecalho: string; origem: Origem | null }[];
   erva_sugerida_id: number | null;
   /** Erva usada na comparação; null = falta escolher. */
   erva_id: number | null;
+  /** Alguma coluna ("In Natura kg") não define a origem: vale a da aba ou a escolhida. */
+  origem_necessaria: boolean;
   /** Pelo nome da aba ("Pesquisa" = P&D); null = a aba mistura origens ou não indica. */
   origem_sugerida: Origem | null;
-  origem: Origem;
+  /** Usada nas colunas sem origem própria; null = falta escolher. */
+  origem: Origem | null;
   de: string | null;
   ate: string | null;
   total_kg: string;

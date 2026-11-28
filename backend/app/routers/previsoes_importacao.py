@@ -5,8 +5,12 @@ Fluxo em dois passos, com o mesmo arquivo:
    alterado e removido. Não grava nada.
 2. POST /previsoes/importacao: recalcula e aplica, tudo numa transação.
 
-Sincronização (por erva + origem, nas semanas da aba), só com as previsões que
-vieram da planilha (`importada`); as cadastradas na tela nunca são tocadas:
+Lê as colunas em amarelo ("PREENCHER") da aba; cada uma é uma série com a sua
+origem ("Volume Fazenda" = Fazenda Própria, "Volume ProCompet" = Procompete; "In
+Natura kg" = origem pelo nome da aba ou escolhida pelo usuário).
+
+Sincronização (por erva + origem de cada série, nas semanas dela), só com as
+previsões que vieram da planilha (`importada`); as cadastradas na tela nunca são tocadas:
 - chave = semana;
 - semana nova na planilha → cria; kg diferente → altera; semana que sumiu ou
   ficou com 0 → remove;
@@ -28,15 +32,20 @@ from app import calendario, semanas
 from app.acesso import requer_permissao
 from app.database import get_db
 from app.importacao.planilha_acompanhamento import (
-    AbaLida,
     ErroPlanilha,
+    SerieLida,
     ler_aba,
     listar_abas,
     primeira_aba_de_erva,
     sugerir_origem,
 )
 from app.models import Erva, Origem, PrevisaoOferta, Usuario
-from app.schemas import ImportacaoErroRead, ImportacaoPrevisoesRead, LinhaImportacaoPrevisao
+from app.schemas import (
+    ColunaImportacao,
+    ImportacaoErroRead,
+    ImportacaoPrevisoesRead,
+    LinhaImportacaoPrevisao,
+)
 from app.texto import normalizar
 
 log = logging.getLogger(__name__)
@@ -71,18 +80,24 @@ def _sugerir_erva(aba: str, db: Session) -> int | None:
     return candidatas[0].id if len(candidatas) == 1 else None
 
 
+ROTULO_ORIGEM = {Origem.FAZENDA_PROPRIA: "Fazenda Própria", Origem.PROCOMPETE: "Procompete", Origem.PD: "P&D"}
+
+
 def _comparar(
-    lida: AbaLida, erva_id: int, origem: Origem, db: Session
+    serie: SerieLida, erva_id: int, origem: Origem, db: Session, prefixo: str = ""
 ) -> tuple[list, list, list, list[str], list[PrevisaoOferta]]:
-    """O que criar, alterar e remover. Devolve também as previsões a remover (models)."""
+    """O que criar, alterar e remover de uma série. Devolve também as previsões a remover.
+
+    `prefixo` identifica a série nos avisos quando a aba tem mais de uma (ex.: "Procompete: ").
+    """
     hoje = calendario.hoje()
     existentes = db.scalars(
         select(PrevisaoOferta)
         .where(
             PrevisaoOferta.erva_id == erva_id,
             PrevisaoOferta.origem == origem,
-            PrevisaoOferta.semana >= lida.de,
-            PrevisaoOferta.semana <= lida.ate,
+            PrevisaoOferta.semana >= serie.de,
+            PrevisaoOferta.semana <= serie.ate,
         )
         .order_by(PrevisaoOferta.semana, PrevisaoOferta.id)
     ).all()
@@ -95,7 +110,7 @@ def _comparar(
     a_remover: list[PrevisaoOferta] = []
     vistas: set[int] = set()
     passadas = []  # semanas já começadas que a planilha traz e o sistema não tem
-    for nova in lida.semanas:
+    for nova in serie.semanas:
         travada = semanas.travada(nova.semana, hoje)
         rotulo = semanas.rotulo(nova.semana)
         iguais = importadas.get(nova.semana, [])
@@ -103,7 +118,9 @@ def _comparar(
             if travada:
                 passadas.append(nova)
             else:
-                criar.append(LinhaImportacaoPrevisao(semana=nova.semana, kg_fresco=nova.kg, linha=nova.linha))
+                criar.append(LinhaImportacaoPrevisao(
+                    semana=nova.semana, origem=origem, kg_fresco=nova.kg, linha=nova.linha,
+                ))
             continue
         atual = iguais[0]
         vistas.add(atual.id)
@@ -111,13 +128,13 @@ def _comparar(
             continue
         if travada:
             avisos.append(
-                f"Semana {rotulo}: a planilha diz {_kg(nova.kg)} e o sistema tem {_kg(atual.kg_fresco)}, "
+                f"{prefixo}Semana {rotulo}: a planilha diz {_kg(nova.kg)} e o sistema tem {_kg(atual.kg_fresco)}, "
                 "mas a semana já começou e a previsão não será alterada (o PCP pode ajustar, com "
                 "motivo, em Previsões)"
             )
             continue
         alterar.append(LinhaImportacaoPrevisao(
-            semana=nova.semana, kg_fresco=nova.kg, kg_atual=atual.kg_fresco,
+            semana=nova.semana, origem=origem, kg_fresco=nova.kg, kg_atual=atual.kg_fresco,
             previsao_id=atual.id, linha=nova.linha,
         ))
 
@@ -128,7 +145,7 @@ def _comparar(
             f"{primeira:%d/%m/%Y} a {semanas.fim_da_semana(ultima):%d/%m/%Y}"
         )
         avisos.insert(0, (
-            f"{len(passadas)} semana(s) que já começaram ({periodo}, "
+            f"{prefixo}{len(passadas)} semana(s) que já começaram ({periodo}, "
             f"{_kg(sum((p.kg for p in passadas), Decimal(0)))} no total) estão na planilha mas não "
             "serão criadas: previsão só vale para semana futura (entregas dessas semanas entram "
             "como não previstas)"
@@ -140,12 +157,12 @@ def _comparar(
                 continue
             if semanas.travada(previsao.semana, hoje):
                 avisos.append(
-                    f"Semana {semanas.rotulo(previsao.semana)}: saiu da planilha (ou ficou com 0), mas "
+                    f"{prefixo}Semana {semanas.rotulo(previsao.semana)}: saiu da planilha (ou ficou com 0), mas "
                     f"já começou; a previsão {previsao.id} ({_kg(previsao.kg_fresco)}) será mantida"
                 )
                 continue
             remover.append(LinhaImportacaoPrevisao(
-                semana=previsao.semana, kg_fresco=None,
+                semana=previsao.semana, origem=origem, kg_fresco=None,
                 kg_atual=previsao.kg_fresco, previsao_id=previsao.id,
             ))
             a_remover.append(previsao)
@@ -155,7 +172,7 @@ def _comparar(
         lista = ", ".join(f"{s:%d/%m}" for s in semanas_manuais[:8])
         mais = f" e mais {len(semanas_manuais) - 8}" if len(semanas_manuais) > 8 else ""
         avisos.append(
-            f"{len(manuais)} previsão(ões) desta erva e origem cadastrada(s) na tela nas semanas de "
+            f"{prefixo}{len(manuais)} previsão(ões) desta erva e origem cadastrada(s) na tela nas semanas de "
             f"{lista}{mais}: elas continuam valendo e somam com as da planilha. Confira se não é a "
             "mesma entrega contada duas vezes."
         )
@@ -182,6 +199,18 @@ def _processar(
     usada = erva_id if erva_id is not None else sugerida
     origem_sugerida = sugerir_origem(lida.aba)
     origem_usada = origem or (Origem(origem_sugerida) if origem_sugerida else None)
+    # Origem de cada série: a do cabeçalho ("Volume Fazenda"…) ou a da aba/usuário
+    origens = [Origem(s.origem) if s.origem else origem_usada for s in lida.series]
+    origem_necessaria = any(s.origem is None for s in lida.series)
+    repetidas = {o for o in origens if o is not None and origens.count(o) > 1}
+    if repetidas:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"A aba {lida.aba!r} tem mais de uma coluna em amarelo para a mesma origem "
+                f"({', '.join(ROTULO_ORIGEM[o] for o in repetidas)}): não dá para saber qual vale"
+            ),
+        )
 
     # Erro numa semana que já começou não bloqueia: ela não seria criada nem alterada
     hoje = calendario.hoje()
@@ -197,23 +226,37 @@ def _processar(
     criar, alterar, remover, avisos, a_remover = [], [], [], [], []
     if usada is None:
         avisos.append("Escolha a erva desta aba para ver o que muda")
-    elif origem_usada is None:
+    elif None in origens:
         avisos.append("Escolha a origem desta aba (ela mistura origens ou o nome não indica) para ver o que muda")
-    elif lida.de is not None:
-        criar, alterar, remover, avisos, a_remover = _comparar(lida, usada, origem_usada, db)
+    else:
+        varias = len(lida.series) > 1
+        for serie, origem_serie in zip(lida.series, origens):
+            if serie.de is None:
+                continue
+            prefixo = f"{ROTULO_ORIGEM[origem_serie]} ({serie.cabecalho}): " if varias else ""
+            c, a, r, av, rem = _comparar(serie, usada, origem_serie, db, prefixo)
+            criar += c
+            alterar += a
+            remover += r
+            avisos += av
+            a_remover += rem
 
     resposta = ImportacaoPrevisoesRead(
         aplicada=False,
         abas=abas,
         aba=lida.aba,
-        coluna_kg=lida.coluna_kg,
+        colunas=[
+            ColunaImportacao(coluna=s.coluna, cabecalho=s.cabecalho, origem=o)
+            for s, o in zip(lida.series, origens)
+        ],
+        origem_necessaria=origem_necessaria,
         erva_sugerida_id=sugerida,
         erva_id=usada,
         origem_sugerida=origem_sugerida,
-        origem=origem_usada or Origem.FAZENDA_PROPRIA,
+        origem=origem_usada,
         de=lida.de,
         ate=lida.ate,
-        total_kg=sum((s.kg for s in lida.semanas), Decimal(0)),
+        total_kg=sum((x.kg for s in lida.series for x in s.semanas), Decimal(0)),
         criar=criar,
         alterar=alterar,
         remover=remover,
@@ -247,12 +290,15 @@ async def aplicar_importacao(
     arquivo: UploadFile = File(...),
     aba: str = Form(...),
     erva_id: int = Form(...),
-    origem: Origem = Form(...),
+    # Só exigida quando alguma coluna amarela não define a origem ("In Natura kg")
+    origem: Origem | None = Form(None),
     usuario: Usuario = Depends(pode_importar),
     db: Session = Depends(get_db),
 ):
     conteudo = await _ler_arquivo(arquivo)
     resposta, a_remover = _processar(conteudo, aba, erva_id, origem, db)
+    if resposta.origem_necessaria and origem is None:
+        raise HTTPException(status_code=422, detail="Escolha a origem desta aba")
     if resposta.erros:
         raise HTTPException(
             status_code=422,
@@ -262,7 +308,7 @@ async def aplicar_importacao(
     observacao = f"Importada da planilha (aba {resposta.aba})"[:500]
     for linha in resposta.criar:
         db.add(PrevisaoOferta(
-            erva_id=erva_id, origem=origem, semana=linha.semana, kg_fresco=linha.kg_fresco,
+            erva_id=erva_id, origem=linha.origem, semana=linha.semana, kg_fresco=linha.kg_fresco,
             importada=True, observacao=observacao, criado_por_id=usuario.id,
         ))
     for linha in resposta.alterar:

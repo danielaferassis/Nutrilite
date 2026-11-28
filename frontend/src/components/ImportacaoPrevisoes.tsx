@@ -31,8 +31,8 @@ function Lista({ titulo, linhas, kg }: { titulo: string; linhas: LinhaImportacao
       <summary className="cursor-pointer font-medium">{titulo} ({linhas.length})</summary>
       <ul className="mt-1 max-h-40 overflow-auto pl-4 text-suave">
         {linhas.map((l) => (
-          <li key={l.semana}>
-            Semana {formatarSemana(l.semana)} · {kg(l)}
+          <li key={`${l.semana}-${l.origem}`}>
+            Semana {formatarSemana(l.semana)} · {ROTULO_ORIGEM[l.origem]} · {kg(l)}
             {l.linha !== null && <span className="text-xs"> (linha {l.linha})</span>}
           </li>
         ))}
@@ -42,8 +42,9 @@ function Lista({ titulo, linhas, kg }: { titulo: string; linhas: LinhaImportacao
 }
 
 /**
- * Importa a planilha "Acompanhamento Produção de Ervas": em cada aba de erva, a coluna
- * "In Natura kg" (no agrião, "Volume (kg)") de cada semana vira uma previsão semanal.
+ * Importa a planilha "Acompanhamento Produção de Ervas": em cada aba de erva, as colunas em
+ * amarelo ("PREENCHER") de cada semana viram previsões semanais. "Volume Fazenda" e "Volume
+ * ProCompet" (agrião) já dizem a origem; "In Natura kg" usa a origem da aba ou a escolhida.
  * Primeiro mostra a prévia (nada gravado); a confirmação sincroniza as semanas da aba
  * que ainda não começaram.
  */
@@ -103,8 +104,13 @@ export default function ImportacaoPrevisoes({ ervas, aoImportar }: { ervas: Erva
   };
 
   const mudancas = previa ? previa.criar.length + previa.alterar.length + previa.remover.length : 0;
+  // Origem só é pedida quando alguma coluna amarela não a define ("In Natura kg")
+  const origemOk = !previa?.origem_necessaria || !!escolhas.origem;
   const podeConfirmar =
-    !!previa && !!arquivo && !!escolhas.erva_id && !!escolhas.origem && previa.erros.length === 0 && mudancas > 0;
+    !!previa && !!arquivo && !!escolhas.erva_id && origemOk && previa.erros.length === 0 && mudancas > 0;
+  const origensDaPrevia = previa
+    ? [...new Set(previa.colunas.map((c) => c.origem).filter((o): o is Origem => o !== null))]
+    : [];
 
   const confirmar = async () => {
     if (!previa || !arquivo) return;
@@ -112,7 +118,7 @@ export default function ImportacaoPrevisoes({ ervas, aoImportar }: { ervas: Erva
     const ok = await feedback.confirmar({
       titulo: 'Importar previsões?',
       mensagem:
-        `${erva} · ${escolhas.origem ? ROTULO_ORIGEM[escolhas.origem] : ''} · aba "${previa.aba}".\n\n` +
+        `${erva} · ${origensDaPrevia.map((o) => ROTULO_ORIGEM[o]).join(' e ')} · aba "${previa.aba}".\n\n` +
         `Criar ${previa.criar.length}, alterar ${previa.alterar.length} e remover ${previa.remover.length} previsão(ões).`,
       rotuloConfirmar: 'Importar',
     });
@@ -146,8 +152,8 @@ export default function ImportacaoPrevisoes({ ervas, aoImportar }: { ervas: Erva
         <div>
           <h3 className="text-[15px] font-semibold text-tinta">Importar planilha de acompanhamento</h3>
           <p className="text-[13px] text-suave">
-            Uma aba por erva: a coluna "In Natura kg" de cada semana vira a previsão da semana. Semanas que já começaram não mudam.
-            Você vê o que muda antes de confirmar.
+            Uma aba por erva: as colunas em amarelo ("PREENCHER") de cada semana viram a previsão da semana, por origem.
+            Semanas que já começaram não mudam. Você vê o que muda antes de confirmar.
           </p>
         </div>
       </div>
@@ -164,7 +170,7 @@ export default function ImportacaoPrevisoes({ ervas, aoImportar }: { ervas: Erva
 
       {previa && (
         <>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className={`grid grid-cols-1 gap-3 ${previa.origem_necessaria ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}>
             <Select id="importacao-aba" label="Aba" value={escolhas.aba} onChange={mudar('aba')} disabled={ocupado}>
               {previa.abas.map((aba) => <option key={aba} value={aba}>{aba}</option>)}
             </Select>
@@ -172,14 +178,27 @@ export default function ImportacaoPrevisoes({ ervas, aoImportar }: { ervas: Erva
               <option value="">Escolha…</option>
               {ervas.map((e) => <option key={e.id} value={e.id}>{e.nome}</option>)}
             </Select>
-            <Select id="importacao-origem" label="Origem" value={escolhas.origem} onChange={mudar('origem')} disabled={ocupado}>
-              <option value="">Escolha…</option>
-              {Object.entries(ROTULO_ORIGEM).map(([valor, rotulo]) => <option key={valor} value={valor}>{rotulo}</option>)}
-            </Select>
+            {previa.origem_necessaria && (
+              <Select id="importacao-origem" label="Origem" value={escolhas.origem} onChange={mudar('origem')} disabled={ocupado}>
+                <option value="">Escolha…</option>
+                {Object.entries(ROTULO_ORIGEM).map(([valor, rotulo]) => <option key={valor} value={valor}>{rotulo}</option>)}
+              </Select>
+            )}
           </div>
 
           <p className="rounded-lg bg-white px-3 py-2 text-sm text-suave ring-1 ring-borda">
-            {previa.coluna_kg && <>Coluna lida: <strong>{previa.coluna_kg}</strong> · </>}
+            {previa.colunas.length > 0 && (
+              <>
+                {previa.colunas.length > 1 ? 'Colunas lidas' : 'Coluna lida'}:{' '}
+                {previa.colunas.map((c, i) => (
+                  <span key={c.coluna}>
+                    {i > 0 && ', '}
+                    <strong>{c.cabecalho}</strong> ({c.coluna}{c.origem ? ` → ${ROTULO_ORIGEM[c.origem]}` : ''})
+                  </span>
+                ))}
+                {' · '}
+              </>
+            )}
             {previa.de && previa.ate && <>semanas de {formatarSemana(previa.de)} até {formatarSemana(previa.ate)} · </>}
             {formatarKg(previa.total_kg)} previstos na aba
           </p>
@@ -200,7 +219,7 @@ export default function ImportacaoPrevisoes({ ervas, aoImportar }: { ervas: Erva
             <Alerta key={aviso} tipo="aviso">{aviso}</Alerta>
           ))}
 
-          {previa.erva_id && escolhas.origem && previa.erros.length === 0 && (
+          {previa.erva_id && origemOk && previa.erros.length === 0 && (
             <div className="space-y-2">
               <div className="flex flex-wrap gap-2">
                 <Etiqueta cor="verde">Criar: {previa.criar.length}</Etiqueta>
