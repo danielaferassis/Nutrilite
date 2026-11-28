@@ -1,5 +1,6 @@
 import { InputHTMLAttributes, forwardRef } from 'react';
 
+import { CampoData } from './CampoData';
 import { PADRAO_EMAIL, useValidacaoPt } from './validacao';
 
 export interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
@@ -10,7 +11,7 @@ export interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
 }
 
 // Utilização do forwardRef para permitir a integração fluída com bibliotecas de formulários (ex: React Hook Form)
-export const Input = forwardRef<HTMLInputElement, InputProps>(
+const InputTexto = forwardRef<HTMLInputElement, InputProps>(
   ({ label, error, ajuda, className = '', id, onInvalid, onInput, ...props }, ref) => {
     const inputId = id || (label ? label.toLowerCase().replace(/\s+/g, '-') : undefined);
     const validacao = useValidacaoPt(ref, props.value ?? props.checked);
@@ -64,6 +65,26 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
       </div>
     );
   }
+);
+
+InputTexto.displayName = 'InputTexto';
+
+/**
+ * Campo de formulário. `type="date"` vira o CampoData (DD/MM/AAAA, calendário em
+ * português): o date nativo segue o idioma do navegador e aparecia em inglês.
+ * O valor continua em ISO (YYYY-MM-DD) para a tela.
+ */
+export const Input = forwardRef<HTMLInputElement, InputProps>(({ type, value, min, max, ...props }, ref) =>
+  type === 'date' ? (
+    <CampoData
+      {...props}
+      value={typeof value === 'string' ? value : ''}
+      min={min === undefined ? undefined : String(min)}
+      max={max === undefined ? undefined : String(max)}
+    />
+  ) : (
+    <InputTexto ref={ref} type={type} value={value} min={min} max={max} {...props} />
+  )
 );
 
 Input.displayName = 'Input';

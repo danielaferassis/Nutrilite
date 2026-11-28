@@ -64,7 +64,7 @@ describe('CronogramaRecebimentos', () => {
     expect(screen.queryByLabelText('Origem')).not.toBeInTheDocument();
     // A entrega continua presa à semana da previsão
     const data = screen.getByLabelText('Data da entrega');
-    expect(data).toHaveValue('2026-12-02');
+    expect(data).toHaveValue('02/12/2026');
     expect(data).toHaveAttribute('min', '2026-11-30');
     expect(data).toHaveAttribute('max', '2026-12-05');
 
@@ -169,7 +169,7 @@ describe('CronogramaRecebimentos', () => {
 
     await usuario.click(await screen.findByText('Registrar entrega'));
     // Hoje (05/12) é depois do domingo? Não: a data sugerida é hoje, dentro da semana
-    expect(screen.getByLabelText('Data da entrega')).toHaveValue('2026-12-05');
+    expect(screen.getByLabelText('Data da entrega')).toHaveValue('05/12/2026');
     await usuario.type(screen.getByLabelText('Kg de erva fresca recebidos'), '300');
     const registrar = screen.getByRole('button', { name: /^Registrar$/ });
     await usuario.dblClick(registrar);

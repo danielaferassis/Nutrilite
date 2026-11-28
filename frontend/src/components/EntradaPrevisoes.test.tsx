@@ -129,7 +129,7 @@ describe('EntradaPrevisoes', () => {
 
     const semana = screen.getByLabelText('Semana (escolha qualquer dia)');
     await usuario.clear(semana);
-    await usuario.type(semana, '2027-03-11'); // quinta-feira
+    await usuario.type(semana, '11/03/2027'); // quinta-feira
     expect(screen.getByText('Semana de 08/03 a 14/03/2027 · entrega até sex 12/03')).toBeInTheDocument();
     await usuario.click(screen.getByText('Salvar alterações'));
 

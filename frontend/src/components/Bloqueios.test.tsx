@@ -37,7 +37,7 @@ describe('Bloqueios', () => {
 
     const fim = screen.getByLabelText('Fim (inclusive)');
     await usuario.clear(fim);
-    await usuario.type(fim, '2026-12-09');
+    await usuario.type(fim, '09/12/2026');
     await usuario.click(screen.getByText('Salvar'));
 
     await screen.findByText('Bloqueio atualizado');
@@ -58,7 +58,7 @@ describe('Bloqueios', () => {
     await usuario.click(await screen.findByText('Editar'));
     const fim = screen.getByLabelText('Fim (inclusive)');
     await usuario.clear(fim);
-    await usuario.type(fim, '2026-12-01');
+    await usuario.type(fim, '01/12/2026');
     await usuario.click(screen.getByText('Salvar'));
 
     expect(await screen.findByText('Não foi possível atualizar o bloqueio')).toBeInTheDocument();
@@ -85,7 +85,7 @@ describe('Bloqueios', () => {
     await usuario.click(await screen.findByText('Editar'));
     const fim = screen.getByLabelText('Fim (inclusive)');
     await usuario.clear(fim);
-    await usuario.type(fim, '2026-12-09');
+    await usuario.type(fim, '09/12/2026');
     const salvar = screen.getByRole('button', { name: /Salvar/ });
     await usuario.dblClick(salvar);
     await usuario.click(salvar);

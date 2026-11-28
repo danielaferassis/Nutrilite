@@ -91,7 +91,7 @@ describe('GestaoDemandas', () => {
     const form = screen.getByRole('dialog', { name: 'Nova demanda' });
     await usuario.selectOptions(within(form).getAllByRole('combobox')[0], '2');
     await usuario.type(screen.getByLabelText('Quantidade líquida (kg)'), '50');
-    await usuario.type(screen.getByLabelText('Prazo'), '2026-12-20');
+    await usuario.type(screen.getByLabelText('Prazo'), '20/12/2026');
     await usuario.click(screen.getByText('Salvar demanda'));
 
     await screen.findByText('Demanda cadastrada');
@@ -136,7 +136,7 @@ describe('GestaoDemandas', () => {
     const form = screen.getByRole('dialog', { name: 'Nova demanda' });
     await usuario.selectOptions(within(form).getAllByRole('combobox')[0], '1');
     await usuario.type(screen.getByLabelText('Quantidade líquida (kg)'), '120');
-    await usuario.type(screen.getByLabelText('Prazo'), '2026-12-10');
+    await usuario.type(screen.getByLabelText('Prazo'), '10/12/2026');
     await usuario.click(screen.getByText('Salvar demanda'));
 
     expect(await screen.findByText('Cadastrar demanda repetida?')).toBeInTheDocument();
@@ -159,7 +159,7 @@ describe('GestaoDemandas', () => {
     const form = screen.getByRole('dialog', { name: 'Nova demanda' });
     await usuario.selectOptions(within(form).getAllByRole('combobox')[0], '1');
     await usuario.type(screen.getByLabelText('Quantidade líquida (kg)'), '120');
-    await usuario.type(screen.getByLabelText('Prazo'), '2026-12-10');
+    await usuario.type(screen.getByLabelText('Prazo'), '10/12/2026');
     await usuario.click(screen.getByText('Salvar demanda'));
     const pergunta = await screen.findByRole('alertdialog', { name: 'Cadastrar demanda repetida?' });
     await usuario.click(within(pergunta).getByRole('button', { name: 'Cancelar' }));

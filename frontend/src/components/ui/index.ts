@@ -2,6 +2,7 @@ export * from './Alerta';
 export * from './AreaArquivo';
 export * from './Barra';
 export * from './Button';
+export * from './CampoData';
 export * from './Card';
 export * from './Etiqueta';
 export * from './Input';

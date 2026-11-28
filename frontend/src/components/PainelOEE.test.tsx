@@ -69,7 +69,7 @@ describe('PainelOEE', () => {
 
     const de = screen.getByLabelText('De');
     await usuario.clear(de);
-    await usuario.type(de, '2026-11-01');
+    await usuario.type(de, '01/11/2026');
 
     const buscas = chamadas.filter((c) => c.caminho === '/indicadores/secagem');
     expect(buscas.at(-1)!.busca).toContain('de=2026-11-01');
