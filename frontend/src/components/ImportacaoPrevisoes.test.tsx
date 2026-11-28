@@ -14,24 +14,24 @@ const ERVAS = [
 
 const PREVIA = {
   aplicada: false,
-  abas: ['Erva A 2026', 'Resumo'],
-  aba: 'Erva A 2026',
-  erva_na_planilha: 'Erva A',
+  abas: ['Agro - Erva A', 'Resumo'],
+  aba: 'Agro - Erva A',
+  coluna_kg: 'In Natura kg',
   erva_sugerida_id: 1,
   erva_id: 1,
+  origem_sugerida: 'fazenda_propria',
   origem: 'fazenda_propria',
-  talhoes: ['Talhão 01', 'Talhão 02'],
-  de: '2026-12-01',
-  ate: '2026-12-05',
+  de: '2026-11-30',
+  ate: '2026-12-14',
   total_kg: '1500.000',
-  criar: [{ talhao: 'Talhão 01', data_chegada: '2026-12-01', kg_fresco: '600.000', kg_atual: null, previsao_id: null }],
-  alterar: [{ talhao: 'Talhão 02', data_chegada: '2026-12-02', kg_fresco: '900.000', kg_atual: '800.000', previsao_id: 7 }],
+  criar: [{ semana: '2026-11-30', kg_fresco: '600.000', kg_atual: null, previsao_id: null, linha: 29 }],
+  alterar: [{ semana: '2026-12-07', kg_fresco: '900.000', kg_atual: '800.000', previsao_id: 7, linha: 30 }],
   remover: [],
   avisos: [],
   erros: [],
 };
 
-const ARQUIVO = new File(['planilha'], 'programacao.xlsx');
+const ARQUIVO = new File(['planilha'], 'acompanhamento.xlsx');
 
 const enviarArquivo = async (usuario: ReturnType<typeof userEvent.setup>) =>
   usuario.upload(await screen.findByLabelText('Arquivo'), ARQUIVO);
@@ -57,14 +57,18 @@ describe('ImportacaoPrevisoes', () => {
     expect(await screen.findByText('Criar: 1')).toBeInTheDocument();
     expect(screen.getByText('Alterar: 1')).toBeInTheDocument();
     expect(screen.getByLabelText('Erva')).toHaveValue('1');
-    // A primeira prévia vai só com o arquivo e a origem: o servidor sugere aba e erva
+    expect(screen.getByLabelText('Origem')).toHaveValue('fazenda_propria');
+    expect(screen.getByText('In Natura kg')).toBeInTheDocument();
+    expect(screen.getByText(/Semana 30\/11 a 06\/12\/2026/)).toBeInTheDocument();
+    // A primeira prévia vai só com o arquivo: o servidor sugere aba, erva e origem
     const primeira = escritas(chamadas)[0].corpo;
     expect(primeira.arquivo).toBeInstanceOf(File);
     expect(primeira.aba).toBeUndefined();
+    expect(primeira.origem).toBeUndefined();
 
     await usuario.selectOptions(screen.getByLabelText('Erva'), '2');
     await waitFor(() => expect(escritas(chamadas)).toHaveLength(2));
-    expect(escritas(chamadas)[1].corpo).toMatchObject({ aba: 'Erva A 2026', erva_id: '2', origem: 'fazenda_propria' });
+    expect(escritas(chamadas)[1].corpo).toMatchObject({ aba: 'Agro - Erva A', erva_id: '2', origem: 'fazenda_propria' });
 
     await usuario.click(await screen.findByRole('button', { name: 'Confirmar importação' }));
     await usuario.click(await screen.findByRole('button', { name: 'Importar' }));
@@ -72,8 +76,34 @@ describe('ImportacaoPrevisoes', () => {
     await waitFor(() => expect(aoImportar).toHaveBeenCalled());
     const aplicar = escritas(chamadas).at(-1)!;
     expect(aplicar.caminho).toBe('/previsoes/importacao');
-    expect(aplicar.corpo).toMatchObject({ aba: 'Erva A 2026', erva_id: '2', origem: 'fazenda_propria' });
+    expect(aplicar.corpo).toMatchObject({ aba: 'Agro - Erva A', erva_id: '2', origem: 'fazenda_propria' });
     expect(await screen.findByText('Previsões importadas')).toBeInTheDocument();
+  });
+
+  it('aba que mistura origens: sem sugestão, só confirma depois de escolher', async () => {
+    const usuario = userEvent.setup();
+    renderizarTela(
+      <ImportacaoPrevisoes ervas={ERVAS} aoImportar={vi.fn()} />,
+      {
+        'POST /previsoes/importacao/previa': (corpo: Record<string, unknown>) =>
+          corpo.origem
+            ? { ...PREVIA, aba: 'Agro-Proc - Erva A', origem_sugerida: null, origem: corpo.origem }
+            : { ...PREVIA, aba: 'Agro-Proc - Erva A', origem_sugerida: null, criar: [], alterar: [],
+                avisos: ['Escolha a origem desta aba'] },
+      },
+      ['previsao.gerenciar']
+    );
+
+    await enviarArquivo(usuario);
+
+    expect(await screen.findByText('Escolha a origem desta aba')).toBeInTheDocument();
+    // Nada de assumir "Fazenda Própria" só porque é a primeira opção
+    expect(screen.getByLabelText('Origem')).toHaveValue('');
+    expect(screen.getByRole('button', { name: 'Confirmar importação' })).toBeDisabled();
+
+    await usuario.selectOptions(screen.getByLabelText('Origem'), 'procompete');
+    expect(await screen.findByText('Criar: 1')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Confirmar importação' })).toBeEnabled();
   });
 
   it('com erro na planilha lista os erros e não deixa confirmar', async () => {
@@ -102,7 +132,7 @@ describe('ImportacaoPrevisoes', () => {
       <ImportacaoPrevisoes ervas={ERVAS} aoImportar={vi.fn()} />,
       {
         'POST /previsoes/importacao/previa': new Resposta(422, {
-          detail: "A aba 'Resumo' não está no formato da programação: não encontrei a coluna 'Mês'",
+          detail: "A aba 'Resumo' não está no formato do acompanhamento: não encontrei as colunas 'Mês', 'Semana' e 'In Natura kg' (ou 'Volume (kg)')",
         }),
       },
       ['previsao.gerenciar']
@@ -110,7 +140,7 @@ describe('ImportacaoPrevisoes', () => {
 
     await enviarArquivo(usuario);
 
-    expect(await screen.findByText(/não encontrei a coluna 'Mês'/)).toBeInTheDocument();
+    expect(await screen.findByText(/não encontrei as colunas 'Mês', 'Semana'/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Confirmar importação' })).not.toBeInTheDocument();
   });
 

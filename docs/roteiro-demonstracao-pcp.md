@@ -36,8 +36,8 @@ Rode numa máquina local, **não na VM de produção**: os dados fictícios não
 
 ### 1. O que está para chegar (Entrada de Previsões)
 
-- Mostre os lotes previstos por origem (Fazenda Própria, Procompete, P&D) e a data de chegada.
-- **Edite** uma previsão (por exemplo, mude a data) e salve.
+- Mostre as previsões **semanais** por origem (Fazenda Própria, Procompete, P&D): quanto cada produtor promete entregar na semana, sem dia certo, até a sexta.
+- **Edite** uma previsão de uma semana que ainda não começou (por exemplo, mude o kg) e salve. Mostre uma semana já começada: ela está travada, e o PCP só ajusta o kg com motivo.
 - Conte que o produtor parceiro pode ter um login que **só vê e lança as próprias previsões**.
 - **Pergunte:** "Hoje, como essa informação chega até vocês? Quem lançaria isso aqui?"
 
@@ -53,7 +53,8 @@ Rode numa máquina local, **não na VM de produção**: os dados fictícios não
 2. Clique em **Simular** e mostre, nesta ordem:
    - **Cronograma dia × secador:** qual erva vai para qual secador em cada dia, com kg e horas.
      - O picão vai **primeiro** para o **SCB01**, porque foi cadastrado como preferido.
-     - Procure uma célula com **duas ervas** (por exemplo, fibra ↳ camomila): o secador termina uma, limpa e começa outra no mesmo dia.
+     - Procure uma célula com **duas ervas** (por exemplo, salsa ↳ camomila): o secador termina uma, limpa e começa outra no mesmo dia.
+     - O que ainda não chegou de cada semana aparece chegando na **sexta**, o último dia de entrega: "é o pior caso; quando a entrega real é registrada, ela entra no dia em que chegou".
    - **Avisos em vermelho:** o lote grande de camomila **não cabe** nos secadores antes de vencer. "É isso que hoje vocês só descobrem quando a erva já chegou."
    - **Ocupação de cada secador** em horas. O SCB02 tem menos horas disponíveis: há uma manutenção cadastrada nele.
    - **Necessidade de erva fresca:** para cada demanda, quanto o plano cobre e quanto falta.
@@ -74,11 +75,11 @@ Rode numa máquina local, **não na VM de produção**: os dados fictícios não
 
 ### 5. A semana andando (Cronograma e Recebimentos)
 
-1. Mostre a **programação aprovada** e as **chegadas**: uma veio com menos kg, uma atrasou, uma não veio e uma não estava prevista.
-2. **Registre a chegada** de um lote com **menos kg** que o previsto. Depois use **corrigir** para mostrar que dá para acertar um erro de digitação.
+1. Mostre a **programação aprovada** e as **previsões semanais com as entregas**: uma semana cumprida em duas entregas, uma com menos kg, uma com mais, uma em que nada veio e uma entrega não prevista. O desvio aparece em kg e %.
+2. Na semana em andamento, **registre uma entrega** com **menos kg** que o previsto: até a sexta a linha mostra "faltam X kg". Depois use **corrigir** para mostrar que dá para acertar um erro de digitação (a data continua presa à semana).
 3. Volte ao Plano de Secagem e **simule de novo**: o sistema já usa o que chegou de fato.
 4. Mostre **Baixar (Excel)** das chegadas (previsto, recebido e diferença).
-5. **Pergunte:** "Quem registraria a chegada? Na balança, no recebimento? Quando chega menos do que o previsto, o restante ainda vem depois?"
+5. **Pergunte:** "Quem registraria a entrega? Na balança, no recebimento? Faz sentido marcar como fora da previsão qualquer diferença, ou existe uma tolerância?"
 
 ### 6. Imprevisto: secador parado (Bloqueios)
 

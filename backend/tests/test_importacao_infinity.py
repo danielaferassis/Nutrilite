@@ -109,6 +109,35 @@ def test_xlsx_com_titulo_antes_do_cabecalho_e_celulas_nativas(banco, tmp_path):
     assert apontamento.linha == 4
 
 
+def test_cabecalho_do_formulario_de_secagem_com_nomes_longos(banco, tmp_path):
+    """Layout do export real (formulário ii9A18): nomes de coluna longos e colunas extras.
+
+    "Quantidade Alimentada" (fresco) é a quantidade; "Quantidade Envasada" (seco) não é lida.
+    """
+    cabecalho = [
+        "Processo", "Turno", "Data", "Hora", "Funcionário", "Produto", "Produto (Descrição)",
+        "Lote", "Batch-SB", "Quantidade Alimentada", "Temperatura Secador ºC",
+        "Hora Início do Processo", "Hora Final do Processo", "Duração Processo Secador mn",
+        "Hora da retirada Secador", "Hora do envase", "Tempo de Resfriamento (min)",
+        "Quantidade Envasada", "Rendimento", "Umidade (Seca)", "Monitoramento PCC",
+        "Assinatura Responsável Envase", "Comentário",
+    ]
+    valores = [
+        PROCESSO, "Turno B", datetime(2026, 12, 2), "23:50:00", "Operador A", "Erva sintética A",
+        "Erva sintética desidratada", "LOTE-9", "C", 80, 65.5, "21:00", "23:30", 150,
+        "23:35", "23:50", 15, 16, 5, 4.2, "Conforme", "Operador A", "obs fictícia",
+    ]
+    ctx = importar(banco, tmp_path, [valores], formato="xlsx", cabecalho=cabecalho)
+
+    assert ctx.total_erros == 0
+    (apontamento,) = apontamentos(banco)
+    assert apontamento.quantidade_kg == Decimal(80)
+    assert apontamento.temperatura == Decimal("65.5")
+    assert (apontamento.inicio, apontamento.fim) == (datetime(2026, 12, 2, 21), datetime(2026, 12, 2, 23, 30))
+    assert apontamento.duracao_min == Decimal(150)
+    assert (apontamento.lote, apontamento.batch, apontamento.observacao) == ("LOTE-9", "C", "obs fictícia")
+
+
 def test_duplicadas_no_arquivo_e_ja_importadas_sao_ignoradas(banco, tmp_path):
     importar(banco, tmp_path, [linha()])
 

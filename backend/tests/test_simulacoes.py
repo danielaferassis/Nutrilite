@@ -8,7 +8,8 @@ from decimal import Decimal
 
 import pytest
 
-from app.models import Capacidade, ModoCapacidade, PrevisaoOferta, Recebimento, Secador
+from app import calendario
+from app.models import Capacidade, ModoCapacidade, Origem, PrevisaoOferta, Recebimento, Secador
 from app.simulacao import montar_entrada
 from tests.conftest import FONTE_A, GESTOR, PCP, TODOS_OS_DIAS, demanda, lote
 
@@ -64,7 +65,9 @@ def test_simulacao_viavel_cobre_a_demanda(cliente, cadastro):
     assert {a["secador"] for a in alocacoes} == {"SEC-1"}
     assert corpo["kpis"]["ocupacao_planejada_pct"]["SEC-1"] is not None
     assert (corpo["kpis"]["kg_perdido"], corpo["kpis"]["perda_pct"]) == ({"ERVA-A": 0}, {"ERVA-A": 0.0})
-    assert corpo["avisos"] == []
+    # Só as premissas da previsão semanal; nada de plano parcial
+    assert not [a for a in corpo["avisos"] if a.startswith("Plano parcial")]
+    assert any("sexta-feira" in a for a in corpo["avisos"])
 
 
 def test_dias_de_operacao_omitidos_viram_pendencia(cliente, cadastro):
@@ -142,23 +145,33 @@ def test_demanda_de_erva_inativa_vira_pendencia_e_nao_some(cliente, cadastro):
     assert resposta.json()["pendencias"][0]["erva"] == "ERVA-INATIVA"
 
 
-def test_entrada_inclui_lote_que_ainda_espera_no_inicio(cadastro):
-    lote(cadastro, data_chegada=date(2026, 11, 28))  # espera 3 dias: vence em 01/12
-    lote(cadastro, data_chegada=date(2026, 11, 20))  # já venceu
-    lote(cadastro, data_chegada=date(2026, 12, 9))  # chega depois do fim
+def test_entrada_semanal_saldo_na_sexta_e_recebidos_que_ainda_esperam(cadastro):
+    lote(cadastro, semana=date(2026, 11, 30))  # 1: sexta 04/12, dentro do horizonte
+    lote(cadastro, semana=date(2026, 12, 7))  # 2: sexta 11/12, depois do fim
+    lote(cadastro, semana=date(2026, 11, 23))  # 3: a sexta 27/11 já passou (hoje 28/11)
+    for dia in (date(2026, 11, 28), date(2026, 11, 20)):  # o 2º já venceu
+        cadastro.add(Recebimento(
+            erva_id=1, origem=Origem.PD, data_recebimento=dia,
+            kg_fresco=Decimal(100), registrado_por_id=PCP,
+        ))
+    cadastro.commit()
 
     entrada = montar_entrada(
         cadastro, date(2026, 12, 1), date(2026, 12, 7), frozenset(TODOS_OS_DIAS)
     )
 
-    assert [lote.data_chegada for lote in entrada.lotes] == [date(2026, 11, 28)]
+    assert [(lote.id, lote.data_chegada) for lote in entrada.lotes] == [
+        ("1", date(2026, 12, 4)), ("R1", date(2026, 11, 28)),
+    ]
     assert entrada.bloqueios == []
 
 
 
 # --- Lote em dois planos seguidos (QA M7) ---
 
-ANTES = date(2026, 11, 30)  # dia do plano anterior; o novo começa em 01/12
+SEMANA = date(2026, 11, 30)
+ANTES = date(2026, 12, 4)  # sexta: dia do plano anterior, quando o saldo previsto chega
+INICIO = date(2026, 12, 5)  # o plano novo começa no sábado
 
 
 def plano_do_dia(cliente, dia=ANTES, aprovar=True) -> dict:
@@ -177,11 +190,11 @@ def kg_no_plano(plano: dict, lote_id: str) -> float:
 
 
 def entrada_seguinte(cadastro):
-    return montar_entrada(cadastro, date(2026, 12, 1), date(2026, 12, 7), frozenset(TODOS_OS_DIAS))
+    return montar_entrada(cadastro, INICIO, date(2026, 12, 11), frozenset(TODOS_OS_DIAS))
 
 
 def test_lote_seco_em_parte_no_plano_anterior_entra_so_com_o_saldo(cliente, cadastro):
-    lote(cadastro, data_chegada=ANTES, kg_fresco=Decimal(5000))  # não cabe num dia
+    lote(cadastro, semana=SEMANA, kg_fresco=Decimal(5000))  # não cabe num dia
     anterior = plano_do_dia(cliente)
     seco = kg_no_plano(anterior, "1")
     assert 0 < seco < 5000
@@ -192,38 +205,58 @@ def test_lote_seco_em_parte_no_plano_anterior_entra_so_com_o_saldo(cliente, cada
 
 
 def test_lote_todo_seco_no_plano_anterior_sai_da_entrada(cliente, cadastro):
-    lote(cadastro, data_chegada=ANTES, kg_fresco=Decimal(500))
+    lote(cadastro, semana=SEMANA, kg_fresco=Decimal(500))
     assert kg_no_plano(plano_do_dia(cliente), "1") == 500
 
     assert entrada_seguinte(cadastro).lotes == []
 
 
 def test_rascunho_nao_desconta(cliente, cadastro):
-    lote(cadastro, data_chegada=ANTES, kg_fresco=Decimal(500))
+    lote(cadastro, semana=SEMANA, kg_fresco=Decimal(500))
     plano_do_dia(cliente, aprovar=False)
 
     assert [lote.kg_fresco for lote in entrada_seguinte(cadastro).lotes] == [500]
 
 
-def test_recebimento_herda_o_que_o_plano_destinou_a_previsao(cliente, cadastro):
-    lote(cadastro, data_chegada=ANTES, kg_fresco=Decimal(5000))
+def test_recebimento_herda_o_que_o_plano_destinou_a_previsao(cliente, cadastro, monkeypatch):
+    lote(cadastro, semana=SEMANA, kg_fresco=Decimal(5000))
     seco = kg_no_plano(plano_do_dia(cliente), "1")
-    # A erva chegou depois de aprovado o plano, com um pouco menos que o previsto
+    # A erva chegou na sexta, depois de aprovado o plano, com um pouco menos que o previsto
     previsao = cadastro.get(PrevisaoOferta, 1)
     cadastro.add(Recebimento(
         previsao_id=previsao.id, erva_id=1, origem=previsao.origem, data_recebimento=ANTES,
         kg_fresco=Decimal(4800), registrado_por_id=PCP,
     ))
     cadastro.commit()
+    # No sábado, o saldo da previsão (200 kg) não é mais esperado
+    monkeypatch.setattr(calendario, "hoje", lambda: INICIO)
 
     (restante,) = entrada_seguinte(cadastro).lotes
 
     assert (restante.id, restante.kg_fresco) == ("R1", pytest.approx(4800 - seco))
 
 
+def test_saldo_esperado_e_recebido_dividem_o_que_o_plano_destinou(cliente, cadastro, monkeypatch):
+    """Recebido abate primeiro: o que o plano secou da previsão foi o que chegou dela."""
+    lote(cadastro, semana=SEMANA, kg_fresco=Decimal(5000))
+    seco = kg_no_plano(plano_do_dia(cliente), "1")
+    cadastro.add(Recebimento(
+        previsao_id=1, erva_id=1, origem=cadastro.get(PrevisaoOferta, 1).origem,
+        data_recebimento=ANTES, kg_fresco=Decimal(1000), registrado_por_id=PCP,
+    ))
+    cadastro.commit()
+    monkeypatch.setattr(calendario, "hoje", lambda: ANTES)  # sexta: o saldo ainda pode chegar hoje
+
+    lotes = {lote.id: lote.kg_fresco for lote in entrada_seguinte(cadastro).lotes}
+
+    assert seco > 1000
+    assert "R1" not in lotes  # os 1000 kg que chegaram já estavam no plano
+    assert lotes["1"] == pytest.approx(4000 - (seco - 1000))
+
+
 def test_simular_de_novo_o_mesmo_periodo_nao_desconta(cliente, cadastro):
     """Só o que o plano destinou a dias *antes* do início sai do lote."""
-    lote(cadastro, data_chegada=ANTES, kg_fresco=Decimal(500))
+    lote(cadastro, semana=SEMANA, kg_fresco=Decimal(500))
     plano_do_dia(cliente)
 
     entrada = montar_entrada(cadastro, ANTES, date(2026, 12, 6), frozenset(TODOS_OS_DIAS))

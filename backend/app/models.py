@@ -490,7 +490,11 @@ class Demanda(Base):
 
 
 class PrevisaoOferta(Base):
-    """Entrega prevista de erva fresca (lote). A data não é reagendável.
+    """Entrega prevista de erva fresca para uma SEMANA (regras em app/semanas.py).
+
+    O produtor promete kg para a semana, sem dia certo. A previsão muda até o
+    domingo anterior; a partir da segunda-feira fica travada (só o PCP ajusta o
+    kg, com motivo, em `ajustes`). As entregas reais são os recebimentos, por dia.
 
     `criado_por_id` é o dono da previsão: o perfil Fonte fornecedora só vê e
     altera as que ele mesmo cadastrou.
@@ -498,7 +502,7 @@ class PrevisaoOferta(Base):
 
     __tablename__ = "previsao_oferta"
     __table_args__ = (
-        Index("idx_previsao_erva_chegada", "erva_id", "data_chegada"),
+        Index("idx_previsao_erva_semana", "erva_id", "semana"),
         Index("idx_previsao_criado_por", "criado_por_id"),
         CheckConstraint("kg_fresco > 0", name="ck_previsao_kg_fresco"),
     )
@@ -511,11 +515,14 @@ class PrevisaoOferta(Base):
     origem: Mapped[Origem] = mapped_column(
         Enum(Origem, name="origem", values_callable=_valores_do_enum)
     )
-    data_chegada: Mapped[date] = mapped_column(Date)
+    # Segunda-feira da semana prevista (a API só aceita segunda-feira)
+    semana: Mapped[date] = mapped_column(Date)
     kg_fresco: Mapped[Decimal] = mapped_column(KG)
-    # Talhão da fazenda, quando a previsão veio da planilha de programação. A
-    # reimportação só sincroniza previsões com talhão: as manuais (NULL) ficam intactas.
+    # Talhão ou identificação livre do produtor (informativo)
     talhao: Mapped[str | None] = mapped_column(String(50))
+    # Veio da planilha de acompanhamento. A reimportação só sincroniza estas;
+    # as cadastradas na tela ficam intactas.
+    importada: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"))
     observacao: Mapped[str | None] = mapped_column(String(500))
     criado_por_id: Mapped[int] = mapped_column(
         INTEGER(unsigned=True),
@@ -531,11 +538,42 @@ class PrevisaoOferta(Base):
     recebimentos: Mapped[list["Recebimento"]] = relationship(
         back_populates="previsao", order_by="Recebimento.data_recebimento"
     )
+    ajustes: Mapped[list["PrevisaoAjuste"]] = relationship(
+        back_populates="previsao", order_by="PrevisaoAjuste.id"
+    )
 
     @property
     def recebida(self) -> bool:
-        """Já tem recebimento: não pode mais ser alterada nem removida."""
+        """Já tem recebimento (só acontece com a semana já começada)."""
         return bool(self.recebimentos)
+
+
+class PrevisaoAjuste(Base):
+    """Ajuste do PCP no kg de uma previsão já travada (semana começada).
+
+    Rastreabilidade: a previsão travada é o compromisso do produtor; mudar o kg
+    depois disso exige motivo e fica registrado (quem, quando, de quanto para quanto).
+    """
+
+    __tablename__ = "previsao_ajuste"
+    __table_args__ = (Index("idx_ajuste_previsao", "previsao_id"),)
+
+    id: Mapped[int] = mapped_column(INTEGER(unsigned=True), primary_key=True)
+    previsao_id: Mapped[int] = mapped_column(
+        INTEGER(unsigned=True),
+        ForeignKey("previsao_oferta.id", name="fk_ajuste_previsao", ondelete="RESTRICT"),
+    )
+    kg_anterior: Mapped[Decimal] = mapped_column(KG)
+    kg_novo: Mapped[Decimal] = mapped_column(KG)
+    motivo: Mapped[str] = mapped_column(String(500))
+    ajustado_por_id: Mapped[int] = mapped_column(
+        INTEGER(unsigned=True),
+        ForeignKey("usuario.id", name="fk_ajuste_usuario", ondelete="RESTRICT"),
+    )
+    ajustado_em: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    previsao: Mapped["PrevisaoOferta"] = relationship(back_populates="ajustes")
+    ajustado_por: Mapped["Usuario"] = relationship()
 
 
 # ---------------------------------------------------------------------------

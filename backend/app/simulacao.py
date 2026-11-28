@@ -10,9 +10,12 @@ Regras de recorte do horizonte [inicio, fim]:
 - Lotes: chegada até o `fim` e que ainda podem estar esperando no `inicio`
   (chegada a partir de `inicio - maior espera cadastrada`). O motor descarta o
   que já tiver vencido.
-- Recebido substitui previsto: previsão com recebimento sai da entrada, e cada
-  recebimento entra como lote com data e kg reais (id "R<n>"). Chegada não
-  prevista também entra.
+- Previsão é semanal (app/semanas.py). Cada recebimento entra como lote com data
+  e kg reais (id "R<n>"); chegada não prevista também. Da previsão, só o saldo
+  (previsto − recebido) continua esperado, como um lote na sexta da semana (id =
+  id da previsão): o pior caso para os prazos, e o pico aparece quando todos
+  entregam no limite. Passada a sexta, o saldo não é mais esperado (é desvio da
+  previsão, visto no cronograma).
 - Lote que chegou antes do `inicio` entra só com o saldo: sai dele o que o
   plano aprovado que vale em cada dia (app/vigencia.py) já destinou a secar
   nos dias antes do `inicio`. Sem isso, em dois planos seguidos o mesmo kg
@@ -31,10 +34,12 @@ import logging
 from collections import defaultdict
 from dataclasses import asdict, replace
 from datetime import date, timedelta
+from decimal import Decimal
 
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
+from app import calendario, semanas
 from app.cadastro import (
     para_bloqueio,
     para_capacidade,
@@ -94,16 +99,24 @@ def montar_entrada(
     # Espera ausente não amplia a janela: o motor já gera PARAM_AUSENTE para ela
     maior_espera = db.scalar(select(func.max(Erva.espera_maxima_dias))) or 0
     primeira_chegada = inicio - timedelta(days=maior_espera)
-    lotes = db.scalars(
+    hoje = calendario.hoje()
+    # O saldo da previsão entra na sexta (prazo de entrega): semanas cuja sexta cai na janela
+    ate_sexta = timedelta(days=semanas.DIA_LIMITE_ENTREGA)
+    previsoes = db.scalars(
         select(PrevisaoOferta)
-        .options(joinedload(PrevisaoOferta.erva))
+        .options(joinedload(PrevisaoOferta.erva), selectinload(PrevisaoOferta.recebimentos))
         .where(
-            PrevisaoOferta.data_chegada >= primeira_chegada,
-            PrevisaoOferta.data_chegada <= fim,
-            ~PrevisaoOferta.recebimentos.any(),
+            PrevisaoOferta.semana >= primeira_chegada - ate_sexta,
+            PrevisaoOferta.semana <= fim - ate_sexta,
         )
         .order_by(PrevisaoOferta.id)
     ).all()
+    lotes = []
+    for previsao in previsoes:
+        prazo = semanas.prazo_entrega(previsao.semana)
+        saldo = previsao.kg_fresco - sum((r.kg_fresco for r in previsao.recebimentos), Decimal(0))
+        if saldo > 0 and prazo >= hoje:  # passada a sexta, o saldo não é mais esperado
+            lotes.append(para_lote(previsao, prazo, float(saldo)))
     recebimentos = db.scalars(
         select(Recebimento)
         .options(joinedload(Recebimento.erva))
@@ -134,7 +147,7 @@ def montar_entrada(
         db,
         primeira_chegada,
         inicio,
-        [para_lote(p) for p in lotes],
+        lotes,
         [(para_lote_recebido(r), r.previsao_id) for r in recebimentos],
     )
     return EntradaPlanejamento(
@@ -193,14 +206,16 @@ def _descontar_ja_planejado(
         if saldo > 0:
             resultado.append(replace(lote, kg_fresco=saldo) if descontado else lote)
 
-    for lote in previstos:
-        abater(lote, lote.id)
+    # Recebidos primeiro: o que o plano anterior mandou secar da previsão foi,
+    # de fato, o que chegou dela; o que sobrar abate o saldo ainda esperado.
     for lote, previsao_id in recebidos:
         abater(lote, lote.id)  # plano feito depois do recebimento
         if previsao_id is not None and resultado and resultado[-1].id == lote.id:
             # plano feito antes do recebimento: as alocações apontam para a previsão
             ultimo = resultado.pop()
             abater(ultimo, str(previsao_id))
+    for lote in previstos:
+        abater(lote, lote.id)
     return resultado
 
 
@@ -214,7 +229,36 @@ def executar(
     """
     entrada = montar_entrada(db, inicio, fim, dias_operacao)
     resultado = simular(entrada)
-    return entrada, resultado, avisos_do_resultado(resultado)
+    return entrada, resultado, avisos_da_entrada(entrada) + avisos_do_resultado(resultado)
+
+
+def avisos_da_entrada(entrada: EntradaPlanejamento) -> list[str]:
+    """Premissas da previsão semanal que o PCP precisa ver junto do plano.
+
+    O saldo esperado de cada previsão entra na sexta. Se a erva espera menos
+    dias do que a janela de entrega (segunda a sexta), uma entrega no começo da
+    semana pode vencer antes do que o plano supõe: o aviso pede nova simulação
+    assim que a entrega for registrada (ela entra no dia real).
+    """
+    esperadas = {lote.erva for lote in entrada.lotes if not lote.id.startswith("R")}
+    if not esperadas:
+        return []
+    avisos = [
+        "Previsões semanais: o que ainda não chegou foi considerado chegando na "
+        f"{semanas.NOME_DIA_LIMITE} da semana prevista (prazo de entrega do produtor)."
+    ]
+    janela = semanas.DIA_LIMITE_ENTREGA
+    curtas = sorted(
+        e.codigo for e in entrada.ervas
+        if e.codigo in esperadas and e.espera_maxima_dias is not None and e.espera_maxima_dias < janela
+    )
+    if curtas:
+        avisos.append(
+            f"{', '.join(curtas)}: a erva fresca espera menos de {janela} dias, menos que a janela "
+            "de entrega (segunda a sexta). Uma entrega no começo da semana pode vencer antes do que "
+            "o plano supõe: registre o recebimento e simule de novo."
+        )
+    return avisos
 
 
 def avisos_do_resultado(resultado: ResultadoPlano) -> list[str]:

@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy import text
 
+from app import calendario
 from app.models import Estagio, Origem, PrevisaoOferta
 from app.planner.types import Estagio as EstagioPlanner
 from app.planner.types import Origem as OrigemPlanner
@@ -29,7 +30,7 @@ def nova_demanda(**campos):
 
 def nova_previsao(**campos):
     return {
-        "erva_id": 1, "origem": "procompete", "data_chegada": "2026-12-01",
+        "erva_id": 1, "origem": "procompete", "semana": "2026-11-30",
         "kg_fresco": "500", **campos,
     }
 
@@ -206,40 +207,110 @@ def test_pcp_altera_e_remove_previsao_de_qualquer_fonte(cliente):
     previsao_id = cliente.post("/api/previsoes", json=nova_previsao()).json()["id"]
 
     cliente.logar(PCP)
-    resposta = cliente.patch(f"/api/previsoes/{previsao_id}", json={"data_chegada": "2026-12-03"})
+    resposta = cliente.patch(f"/api/previsoes/{previsao_id}", json={"semana": "2026-12-07"})
     assert resposta.status_code == 200
-    assert resposta.json()["data_chegada"] == "2026-12-03"
+    assert resposta.json()["semana"] == "2026-12-07"
     # O dono continua sendo quem cadastrou
     assert resposta.json()["criado_por"]["id"] == FONTE_A
     assert cliente.delete(f"/api/previsoes/{previsao_id}").status_code == 204
 
 
-def test_lista_previsoes_por_chegada_e_filtra(cliente):
+def test_lista_previsoes_por_semana_e_filtra(cliente):
     cliente.logar(PCP)
-    cliente.post("/api/previsoes", json=nova_previsao(data_chegada="2026-12-08"))
-    cliente.post("/api/previsoes", json=nova_previsao(data_chegada="2026-12-02", origem="pd"))
-    cliente.post("/api/previsoes", json=nova_previsao(data_chegada="2026-12-05", erva_id=2))
+    cliente.post("/api/previsoes", json=nova_previsao(semana="2026-12-14"))
+    cliente.post("/api/previsoes", json=nova_previsao(semana="2026-11-30", origem="pd"))
+    cliente.post("/api/previsoes", json=nova_previsao(semana="2026-12-07", erva_id=2))
 
     todas = cliente.get("/api/previsoes").json()
-    assert [p["data_chegada"] for p in todas] == ["2026-12-02", "2026-12-05", "2026-12-08"]
+    assert [p["semana"] for p in todas] == ["2026-11-30", "2026-12-07", "2026-12-14"]
+    # Prazo de entrega = sexta da semana; semana futura ainda está aberta
+    assert (todas[0]["prazo_entrega"], todas[0]["travada"]) == ("2026-12-04", False)
 
     assert len(cliente.get("/api/previsoes", params={"origem": "pd"}).json()) == 1
     assert len(cliente.get("/api/previsoes", params={"erva_id": 2}).json()) == 1
+    # Filtro por dia: entra a semana que contém o dia
     janela = cliente.get(
-        "/api/previsoes", params={"chegada_de": "2026-12-03", "chegada_ate": "2026-12-08"}
+        "/api/previsoes", params={"semana_de": "2026-12-09", "semana_ate": "2026-12-14"}
     ).json()
-    assert [p["data_chegada"] for p in janela] == ["2026-12-05", "2026-12-08"]
+    assert [p["semana"] for p in janela] == ["2026-12-07", "2026-12-14"]
 
 
 @pytest.mark.parametrize(
-    "campos", [{"kg_fresco": "0"}, {"origem": "vizinho"}, {"erva_id": 3}]
+    "campos",
+    [
+        {"kg_fresco": "0"}, {"origem": "vizinho"}, {"erva_id": 3},
+        {"semana": "2026-12-01"},  # terça-feira: a semana é dada pela segunda
+    ],
 )
 def test_previsao_rejeita_valores_invalidos(cliente, campos):
     cliente.logar(FONTE_A)
     assert cliente.post("/api/previsoes", json=nova_previsao(**campos)).status_code == 422
 
 
-def test_previsao_guarda_a_data_de_chegada(cliente, db):
+def test_previsao_guarda_a_semana(cliente, db):
     cliente.logar(FONTE_A)
     previsao_id = cliente.post("/api/previsoes", json=nova_previsao()).json()["id"]
-    assert db.get(PrevisaoOferta, previsao_id).data_chegada == date(2026, 12, 1)
+    assert db.get(PrevisaoOferta, previsao_id).semana == date(2026, 11, 30)
+
+
+# --- Semana travada (hoje = sábado 28/11; a semana de 23/11 já começou) ---
+
+
+def test_previsao_so_para_semana_que_ainda_nao_comecou(cliente):
+    cliente.logar(FONTE_A)
+    resposta = cliente.post("/api/previsoes", json=nova_previsao(semana="2026-11-23"))
+    assert resposta.status_code == 422
+    assert "já começou" in resposta.json()["detail"]
+    # Mover uma previsão aberta para uma semana já começada também não pode
+    previsao_id = cliente.post("/api/previsoes", json=nova_previsao()).json()["id"]
+    resposta = cliente.patch(f"/api/previsoes/{previsao_id}", json={"semana": "2026-11-23"})
+    assert resposta.status_code == 422
+
+
+def _travar(monkeypatch):
+    """Avança o relógio para a segunda-feira da semana prevista."""
+    monkeypatch.setattr(calendario, "hoje", lambda: date(2026, 11, 30))
+
+
+def test_previsao_travada_nao_muda_para_a_fonte(cliente, monkeypatch):
+    cliente.logar(FONTE_A)
+    previsao_id = cliente.post("/api/previsoes", json=nova_previsao()).json()["id"]
+    _travar(monkeypatch)
+
+    assert cliente.get(f"/api/previsoes/{previsao_id}").json()["travada"] is True
+    resposta = cliente.patch(
+        f"/api/previsoes/{previsao_id}", json={"kg_fresco": "400", "motivo": "choveu"}
+    )
+    assert resposta.status_code == 409
+    assert cliente.delete(f"/api/previsoes/{previsao_id}").status_code == 409
+
+
+def test_pcp_ajusta_kg_da_previsao_travada_com_motivo(cliente, monkeypatch):
+    cliente.logar(FONTE_A)
+    previsao_id = cliente.post("/api/previsoes", json=nova_previsao()).json()["id"]
+    _travar(monkeypatch)
+    cliente.logar(PCP)
+    url = f"/api/previsoes/{previsao_id}"
+
+    sem_motivo = cliente.patch(url, json={"kg_fresco": "400"})
+    assert sem_motivo.status_code == 422
+    assert "motivo" in sem_motivo.json()["detail"]
+    # Só o kg: semana, erva e origem são o compromisso da semana
+    assert cliente.patch(url, json={"origem": "pd", "motivo": "x"}).status_code == 409
+    assert cliente.delete(url).status_code == 409
+
+    resposta = cliente.patch(url, json={"kg_fresco": "400", "motivo": "erro de digitação do produtor"})
+    assert resposta.status_code == 200
+    corpo = resposta.json()
+    assert float(corpo["kg_fresco"]) == 400
+    (ajuste,) = corpo["ajustes"]
+    assert (float(ajuste["kg_anterior"]), float(ajuste["kg_novo"])) == (500, 400)
+    assert (ajuste["motivo"], ajuste["ajustado_por"]["id"]) == ("erro de digitação do produtor", PCP)
+
+
+def test_previsao_aberta_muda_sem_registrar_ajuste(cliente):
+    cliente.logar(FONTE_A)
+    previsao_id = cliente.post("/api/previsoes", json=nova_previsao()).json()["id"]
+    resposta = cliente.patch(f"/api/previsoes/{previsao_id}", json={"kg_fresco": "80", "motivo": "x"})
+    assert resposta.status_code == 200
+    assert resposta.json()["ajustes"] == []

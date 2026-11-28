@@ -14,6 +14,13 @@ dist/
 .env
 backend/uploads/
 
+# Planilhas e exportações da empresa (dados reais): nunca versionar.
+# Os testes montam planilhas fictícias em memória.
+*.xlsx
+*.xlsm
+*.xls
+*.csv
+
 # Editores / SO
 .vscode/
 .idea/

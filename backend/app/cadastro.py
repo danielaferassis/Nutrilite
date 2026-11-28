@@ -7,6 +7,7 @@ carrega as linhas ativas, chama estas funções e monta `EntradaPlanejamento`.
 fica com quem monta a entrada da simulação.
 """
 
+from datetime import date
 from decimal import Decimal
 
 from app.models import (
@@ -89,13 +90,15 @@ def para_demanda(demanda: Demanda) -> DemandaPlanner:
     )
 
 
-def para_lote(previsao: PrevisaoOferta) -> LotePrevisto:
+def para_lote(previsao: PrevisaoOferta, chegada: date, kg: float) -> LotePrevisto:
+    """O saldo ainda esperado de uma previsão semanal, no dia em que o motor o
+    considera chegando (a sexta da semana: veja app/semanas.py). Id = id da previsão."""
     return LotePrevisto(
         id=str(previsao.id),
         erva=previsao.erva.codigo,
         origem=OrigemPlanner(previsao.origem.value),
-        data_chegada=previsao.data_chegada,
-        kg_fresco=float(previsao.kg_fresco),
+        data_chegada=chegada,
+        kg_fresco=kg,
     )
 
 

@@ -7,12 +7,13 @@ Usa as fixtures de tests/conftest.py (SQLite em memória, números sintéticos).
 """
 
 from datetime import date, datetime
+from decimal import Decimal
 
 import pytest
 
-from app.models import Plano, StatusPlano
+from app.models import Origem, Plano, Recebimento, StatusPlano
 from app.vigencia import trechos_vigentes, vigente_por_dia
-from tests.conftest import CONSULTA, GESTOR, PCP, TODOS_OS_DIAS, lote
+from tests.conftest import CONSULTA, GESTOR, PCP, TODOS_OS_DIAS
 
 
 def dez(dia: int) -> date:
@@ -92,9 +93,13 @@ def test_trechos_agrupam_dias_seguidos_e_respeitam_o_periodo():
 
 @pytest.fixture
 def oferta_diaria(cadastro):
-    # Um lote por dia: todo dia tem alocação, em qualquer plano
+    # Uma entrega real por dia: todo dia tem alocação, em qualquer plano
     for dia in range(1, 21):
-        lote(cadastro, data_chegada=dez(dia), kg_fresco=500)
+        cadastro.add(Recebimento(
+            erva_id=1, origem=Origem.PROCOMPETE, data_recebimento=dez(dia),
+            kg_fresco=Decimal(500), registrado_por_id=PCP,
+        ))
+    cadastro.commit()
     return cadastro
 
 

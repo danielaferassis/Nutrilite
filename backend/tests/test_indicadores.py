@@ -10,8 +10,8 @@ from decimal import Decimal
 import pytest
 
 from app import calendario
-from app.models import ApontamentoSecagem, Base, BloqueioSecador
-from tests.conftest import CONSULTA, FONTE_A, GESTOR, PCP, TODOS_OS_DIAS, lote
+from app.models import ApontamentoSecagem, Base, BloqueioSecador, Origem, Recebimento
+from tests.conftest import CONSULTA, FONTE_A, GESTOR, PCP, TODOS_OS_DIAS
 
 DIA = date(2026, 12, 1)  # terça-feira
 HOJE = date(2026, 12, 31)  # os dias dos testes já passaram (só conta até hoje)
@@ -34,6 +34,15 @@ def carga(db, *, kg, minutos, inicio=7, dia=DIA, erva_id=1, secador_id=1):
         importacao_id=1, secador_id=secador_id, erva_id=erva_id, data=dia, inicio=comeco,
         fim=comeco + timedelta(minutes=minutos), duracao_min=Decimal(minutos),
         quantidade_kg=Decimal(kg), linha=2,
+    ))
+    db.commit()
+
+
+def chegada(db, *, kg, dia=DIA):
+    """Erva fresca que chegou de fato no dia (o plano do dia seca dela)."""
+    db.add(Recebimento(
+        erva_id=1, origem=Origem.PROCOMPETE, data_recebimento=dia, kg_fresco=Decimal(kg),
+        registrado_por_id=PCP,
     ))
     db.commit()
 
@@ -64,7 +73,7 @@ def test_disponibilidade_e_performance_sem_plano(cliente, banco):
 
 
 def test_aderencia_ao_plano_aprovado(cliente, banco):
-    lote(banco, data_chegada=DIA, kg_fresco=Decimal(800))
+    chegada(banco, kg=800)
     cliente.logar(PCP)
     plano = cliente.post(
         "/api/planos", json={"inicio": str(DIA), "fim": str(DIA), "dias_operacao": TODOS_OS_DIAS}
@@ -139,7 +148,7 @@ def test_exige_permissao_e_periodo_valido(cliente, banco):
 
 
 def aprovar_plano(cliente, banco, kg=800):
-    lote(banco, data_chegada=DIA, kg_fresco=Decimal(kg))
+    chegada(banco, kg=kg)
     cliente.logar(PCP)
     plano = cliente.post(
         "/api/planos", json={"inicio": str(DIA), "fim": str(DIA), "dias_operacao": TODOS_OS_DIAS}

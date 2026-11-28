@@ -8,11 +8,12 @@ from pydantic import (
     ConfigDict,
     EmailStr,
     Field,
+    computed_field,
     field_validator,
     model_validator,
 )
 
-from app import calendario
+from app import calendario, semanas
 from app.models import Estagio, ModoCapacidade, Origem, StatusImportacao, StatusPlano
 
 
@@ -488,26 +489,52 @@ class DemandaRead(BaseModel):
     atualizado_em: UtcDatetime
 
 
+def _segunda_feira(valor: date) -> date:
+    if valor.weekday() != 0:
+        raise ValueError("a semana é informada pela segunda-feira")
+    return valor
+
+
+# Semana prevista: a segunda-feira, dentro da faixa plausível
+Semana = Annotated[DataPlausivel, AfterValidator(_segunda_feira)]
+Motivo = Annotated[str | None, Field(default=None, max_length=500)]
+
+
 class PrevisaoCreate(BaseModel):
     erva_id: int = Field(gt=0)
     origem: Origem
-    data_chegada: DataPlausivel
+    semana: Semana
     kg_fresco: Kg
     talhao: Talhao
     observacao: Observacao
 
 
 class PrevisaoUpdate(BaseModel):
-    """Atualização parcial: só os campos enviados são alterados."""
+    """Atualização parcial: só os campos enviados são alterados.
+
+    Semana já começada (travada): só o PCP muda, só o kg, e com `motivo`.
+    """
 
     erva_id: int | None = Field(default=None, gt=0)
     origem: Origem | None = None
-    data_chegada: DataPlausivel | None = None
+    semana: Semana | None = None
     kg_fresco: Kg | None = None
     talhao: Talhao
     observacao: Observacao
+    motivo: Motivo  # obrigatório para ajustar previsão travada
 
-    _valida_nao_nulos = field_validator("erva_id", "origem", "data_chegada", "kg_fresco")(_nao_nulo)
+    _valida_nao_nulos = field_validator("erva_id", "origem", "semana", "kg_fresco")(_nao_nulo)
+
+
+class AjustePrevisaoRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    kg_anterior: Decimal
+    kg_novo: Decimal
+    motivo: str
+    ajustado_por: UsuarioResumo
+    ajustado_em: UtcDatetime
 
 
 class PrevisaoRead(BaseModel):
@@ -516,44 +543,57 @@ class PrevisaoRead(BaseModel):
     id: int
     erva: ErvaResumo
     origem: Origem
-    data_chegada: date
+    semana: date  # segunda-feira
     kg_fresco: Decimal
     talhao: str | None
     observacao: str | None
-    # Com recebimento, a previsão fica travada (a tela esconde editar/excluir)
+    importada: bool
     recebida: bool
     criado_por: UsuarioResumo
     criado_em: UtcDatetime
     atualizado_em: UtcDatetime
+    ajustes: list[AjustePrevisaoRead]
+
+    @computed_field
+    @property
+    def prazo_entrega(self) -> date:
+        """Último dia para o produtor entregar (sexta da semana)."""
+        return semanas.prazo_entrega(self.semana)
+
+    @computed_field
+    @property
+    def travada(self) -> bool:
+        """A semana já começou: só o PCP ajusta o kg, com motivo."""
+        return semanas.travada(self.semana, calendario.hoje())
 
 
-# --- Importação da planilha de programação (previsões por talhão) ---
+# --- Importação da planilha de acompanhamento (previsão semanal "In Natura kg") ---
 
 
 class LinhaImportacaoPrevisao(BaseModel):
-    """Uma previsão que a importação cria, altera ou remove."""
+    """Uma previsão semanal que a importação cria, altera ou remove."""
 
-    talhao: str
-    data_chegada: date
+    semana: date
     kg_fresco: Decimal | None  # kg novo (None ao remover)
     kg_atual: Decimal | None = None  # kg que está no sistema (alterar/remover)
     previsao_id: int | None = None  # previsão existente (alterar/remover)
+    linha: int | None = None  # linha da planilha (criar/alterar)
 
 
 class ImportacaoPrevisoesRead(BaseModel):
     """Prévia (nada gravado) ou resultado (gravado) da importação."""
 
     aplicada: bool
-    abas: list[str]
+    abas: list[str]  # só as abas visíveis
     aba: str
-    erva_na_planilha: str | None  # texto acima dos talhões, ex.: "Camomila"
-    erva_sugerida_id: int | None  # erva cadastrada que bate com a aba
+    coluna_kg: str | None  # cabeçalho lido como kg in natura, ex.: "In Natura kg"
+    erva_sugerida_id: int | None  # erva cadastrada que bate com o nome da aba
     erva_id: int | None  # erva usada na comparação (None = falta escolher)
+    origem_sugerida: Origem | None  # pelo nome da aba ("Pesquisa" = P&D); None = escolher
     origem: Origem
-    talhoes: list[str]
-    de: date | None  # período da aba: só ele é sincronizado
+    de: date | None  # 1ª e última semana da aba: só esse período é sincronizado
     ate: date | None
-    total_kg: Decimal  # soma das previsões da aba
+    total_kg: Decimal  # soma das semanas da aba
     criar: list[LinhaImportacaoPrevisao]
     alterar: list[LinhaImportacaoPrevisao]
     remover: list[LinhaImportacaoPrevisao]
@@ -777,19 +817,28 @@ class AlocacaoCronograma(AlocacaoRead):
 
 
 class ChegadaCronograma(BaseModel):
-    """Uma previsão e o que chegou dela, ou uma chegada não prevista."""
+    """A previsão de uma semana e as entregas dela, ou uma chegada não prevista.
+
+    Regras em app/semanas.py: qualquer diferença entre recebido e previsto é
+    desvio da previsão.
+    """
 
     previsao_id: int | None
     erva: ErvaResumo
     origem: Origem
-    data_prevista: date | None
+    semana: date | None  # segunda-feira (None = chegada não prevista)
+    prazo_entrega: date | None  # sexta da semana
     kg_previsto: Decimal | None
     recebimentos: list[RecebimentoRead]
     kg_recebido: Decimal
-    # recebido − previsto; None enquanto não chegou ou sem previsão
+    # recebido − previsto; None sem previsão ou enquanto a semana ainda está aberta
+    # e nada chegou
     desvio_kg: Decimal | None
-    # recebida | aguardando | atrasada (passou a data sem chegar) | nao_prevista
+    desvio_pct: float | None  # desvio ÷ previsto × 100
+    # aberta | em_andamento | cumprida | fora_da_previsao | nao_prevista
     situacao: str
+    ajustada: bool  # o PCP ajustou o kg depois de a semana travar
+    talhao: str | None = None
 
 
 class TrechoVigente(BaseModel):

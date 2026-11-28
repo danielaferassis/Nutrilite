@@ -23,7 +23,10 @@ import {
   formatarData,
   formatarDataHora,
   formatarKg,
+  formatarNumero,
+  formatarSemana,
   hojeIso,
+  somarDias,
 } from '../formatar';
 import { useApi } from '../hooks';
 import { logger } from '../logger';
@@ -58,9 +61,10 @@ import {
 } from './ui';
 
 const COR_SITUACAO: Record<SituacaoChegada, EtiquetaCor> = {
-  recebida: 'verde',
-  aguardando: 'cinza',
-  atrasada: 'vermelho',
+  aberta: 'cinza',
+  em_andamento: 'amarelo',
+  cumprida: 'verde',
+  fora_da_previsao: 'vermelho',
   nao_prevista: 'azul',
 };
 
@@ -147,6 +151,8 @@ interface FormRecebimento {
   /** Recebimento em correção; null = registro de chegada nova. */
   corrigindo: Recebimento | null;
   previsao_id: number | null;
+  /** Segunda-feira da previsão: a entrega precisa cair nessa semana. */
+  semana: string | null;
   erva_id: string;
   origem: string;
   data_recebimento: string;
@@ -176,23 +182,33 @@ export default function CronogramaRecebimentos() {
   const [salvando, setSalvando] = useState(false);
   const feedback = useFeedback();
 
-  const abrirForm = (previsao_id: number | null) =>
+  const hojeDados = cronograma.dados?.hoje ?? hojeIso();
+  // Entrega ligada a uma previsão: só dentro da semana dela (e nunca no futuro)
+  const limites = (semana: string | null) => {
+    if (!semana) return { min: undefined, max: hojeDados };
+    const domingo = somarDias(semana, 6);
+    return { min: semana, max: domingo < hojeDados ? domingo : hojeDados };
+  };
+
+  const abrirForm = (chegada: Chegada | null) =>
     setForm({
       corrigindo: null,
-      previsao_id,
+      previsao_id: chegada?.previsao_id ?? null,
+      semana: chegada?.semana ?? null,
       erva_id: '',
       origem: '',
       // Só conveniência do formulário: o usuário confirma a data antes de salvar
-      data_recebimento: cronograma.dados?.hoje ?? hojeIso(),
+      data_recebimento: limites(chegada?.semana ?? null).max,
       kg_fresco: '',
       observacao: '',
     });
 
   // Só data, kg e observação: vínculo, erva e origem do recebimento não mudam
-  const corrigir = (r: Recebimento) =>
+  const corrigir = (r: Recebimento, semana: string | null) =>
     setForm({
       corrigindo: r,
       previsao_id: r.previsao_id,
+      semana,
       erva_id: String(r.erva.id),
       origem: r.origem,
       data_recebimento: r.data_recebimento,
@@ -245,8 +261,11 @@ export default function CronogramaRecebimentos() {
       setForm(null);
       cronograma.recarregar();
       feedback.sucesso(
-        'Recebimento registrado',
-        `${formatarKg(form.kg_fresco)} recebidos em ${formatarData(form.data_recebimento)}. O recebido passa a valer no lugar do previsto nas próximas simulações.`
+        'Entrega registrada',
+        `${formatarKg(form.kg_fresco)} recebidos em ${formatarData(form.data_recebimento)}. A entrega entra no dia real nas próximas simulações; ` +
+          (naoPrevista
+            ? 'sem previsão, ela aparece como chegada não prevista.'
+            : 'qualquer diferença para a previsão da semana aparece como desvio.')
       );
     } catch (err) {
       feedback.erro(
@@ -260,8 +279,8 @@ export default function CronogramaRecebimentos() {
 
   const desfazer = async (recebimentoId: number) => {
     const ok = await feedback.confirmar({
-      titulo: 'Remover recebimento?',
-      mensagem: 'A previsão volta a valer na simulação no lugar do que foi registrado.',
+      titulo: 'Remover entrega?',
+      mensagem: 'O kg sai do recebido da semana. Até a sexta, o que faltar da previsão volta a ser esperado na simulação.',
       rotuloConfirmar: 'Remover',
       perigo: true,
     });
@@ -269,7 +288,7 @@ export default function CronogramaRecebimentos() {
     try {
       await apiFetch(`/recebimentos/${recebimentoId}`, { method: 'DELETE' });
       cronograma.recarregar();
-      feedback.sucesso('Recebimento removido', 'A previsão original voltou a valer.');
+      feedback.sucesso('Entrega removida', 'O recebido da semana foi recalculado.');
     } catch (err) {
       feedback.erro('Não foi possível remover o recebimento', err);
     }
@@ -305,12 +324,15 @@ export default function CronogramaRecebimentos() {
         { titulo: 'Previsão', valor: (c) => c.previsao_id ?? 'não prevista' },
         { titulo: 'Erva', valor: (c) => c.erva.nome },
         { titulo: 'Origem', valor: (c) => ROTULO_ORIGEM[c.origem] },
-        { titulo: 'Prevista para', valor: (c) => dataCsv(c.data_prevista) },
+        { titulo: 'Semana (segunda)', valor: (c) => dataCsv(c.semana) },
+        { titulo: 'Entrega até', valor: (c) => dataCsv(c.prazo_entrega) },
         { titulo: 'Previsto (kg)', valor: (c) => numeroCsv(c.kg_previsto) },
-        { titulo: 'Recebido em', valor: (c) => c.recebimentos.map((r) => dataCsv(r.data_recebimento)).join(', ') },
+        { titulo: 'Entregas', valor: (c) => c.recebimentos.map((r) => `${dataCsv(r.data_recebimento)}: ${numeroCsv(r.kg_fresco)}`).join(' | ') },
         { titulo: 'Recebido (kg)', valor: (c) => numeroCsv(c.kg_recebido) },
         { titulo: 'Desvio (kg)', valor: (c) => numeroCsv(c.desvio_kg) },
+        { titulo: 'Desvio (%)', valor: (c) => numeroCsv(c.desvio_pct) },
         { titulo: 'Situação', valor: (c) => ROTULO_SITUACAO[c.situacao] },
+        { titulo: 'Ajustada pelo PCP', valor: (c) => (c.ajustada ? 'sim' : '') },
       ])
     );
 
@@ -324,14 +346,30 @@ export default function CronogramaRecebimentos() {
     { titulo: 'Erva', valor: (c) => c.erva.nome, texto: (c) => c.erva.nome, filtro: 'opcoes' },
     { titulo: 'Origem', valor: (c) => ROTULO_ORIGEM[c.origem], texto: (c) => ROTULO_ORIGEM[c.origem], filtro: 'opcoes' },
     {
-      titulo: 'Prevista para',
-      valor: (c) => (c.data_prevista ? formatarData(c.data_prevista) : '—'),
-      texto: (c) => (c.data_prevista ? formatarData(c.data_prevista) : '—'),
-      ordenar: (c) => c.data_prevista ?? '',
+      titulo: 'Semana',
+      valor: (c) =>
+        c.semana ? (
+          <>
+            {formatarSemana(c.semana)}
+            <span className="block text-xs text-suave">entrega até {formatarData(c.prazo_entrega!).slice(0, 5)}</span>
+          </>
+        ) : (
+          '—'
+        ),
+      texto: (c) => (c.semana ? formatarSemana(c.semana) : '—'),
+      ordenar: (c) => c.semana ?? c.recebimentos[0]?.data_recebimento ?? '',
     },
     {
       titulo: 'Previsto',
-      valor: (c) => (c.kg_previsto ? formatarKg(c.kg_previsto) : '—'),
+      valor: (c) =>
+        c.kg_previsto ? (
+          <>
+            {formatarKg(c.kg_previsto)}
+            {c.ajustada && <span className="block text-xs text-amber-700">ajustada pelo PCP</span>}
+          </>
+        ) : (
+          '—'
+        ),
       ordenar: (c) => Number(c.kg_previsto ?? 0),
       alinhar: 'direita',
     },
@@ -344,7 +382,7 @@ export default function CronogramaRecebimentos() {
                 {formatarData(r.data_recebimento)}: {formatarKg(r.kg_fresco)}
                 {podeRegistrar && (
                   <>
-                    <button className="text-xs font-semibold text-verde-700 hover:underline" onClick={() => corrigir(r)}>
+                    <button className="text-xs font-semibold text-verde-700 hover:underline" onClick={() => corrigir(r, c.semana)}>
                       corrigir
                     </button>
                     <button className="text-xs font-semibold text-red-600 hover:underline" onClick={() => desfazer(r.id)}>
@@ -363,10 +401,19 @@ export default function CronogramaRecebimentos() {
       valor: (c) =>
         c.desvio_kg === null ? (
           '—'
+        ) : c.situacao === 'em_andamento' ? (
+          // Antes da sexta, faltar ainda não é desvio: é o que o produtor ainda pode entregar
+          <span className="text-amber-700">faltam {formatarKg(-Number(c.desvio_kg))}</span>
         ) : (
-          <span className={`font-semibold ${Number(c.desvio_kg) < 0 ? 'text-red-700' : 'text-verde-700'}`}>
+          <span className={`font-semibold ${Number(c.desvio_kg) === 0 ? 'text-verde-700' : 'text-red-700'}`}>
             {Number(c.desvio_kg) > 0 ? '+' : ''}
             {formatarKg(c.desvio_kg)}
+            {c.desvio_pct !== null && Number(c.desvio_kg) !== 0 && (
+              <span className="block text-xs font-normal">
+                {c.desvio_pct > 0 ? '+' : ''}
+                {formatarNumero(c.desvio_pct)}%
+              </span>
+            )}
           </span>
         ),
       ordenar: (c) => Number(c.desvio_kg ?? 0),
@@ -382,6 +429,8 @@ export default function CronogramaRecebimentos() {
 
   const contar = (s: SituacaoChegada) => dados?.chegadas.filter((c) => c.situacao === s).length ?? 0;
   const previstas = dados?.chegadas.filter((c) => c.previsao_id !== null).length ?? 0;
+  // Semanas que já passaram da sexta (cumpridas ou fora da previsão)
+  const fechadas = contar('cumprida') + (dados?.chegadas.filter((c) => c.situacao === 'fora_da_previsao' && c.previsao_id !== null).length ?? 0);
   const vigentes = dados?.planos.filter((p) => p.status === 'aprovado').length ?? 0;
 
   return (
@@ -392,8 +441,9 @@ export default function CronogramaRecebimentos() {
         ajuda={[
           'Escolha o período nos atalhos ou nas datas. O calendário mostra, dia a dia, o que cada secador seca e as chegadas de erva fresca.',
           'A programação vem só de planos aprovados no Plano de Secagem. Período vazio? Use "Ver o próximo plano aprovado".',
-          'Quando a erva chegar, clique em "Registrar chegada" na lista de chegadas. O recebido passa a valer no lugar do previsto nas próximas simulações.',
-          'Chegou erva sem previsão? Use "Chegada não prevista".',
+          'A previsão é semanal: o produtor promete kg para a semana e entrega até a sexta. Cada entrega é registrada no dia em que chega, em "Registrar entrega", na linha da previsão da semana.',
+          'Qualquer diferença entre o recebido e o previsto é desvio da previsão (em kg e %). Antes da sexta, o que falta aparece como "faltam X kg"; depois, como desvio.',
+          'Chegou erva sem previsão, ou de uma previsão de outra semana (atraso)? Use "Chegada não prevista": a semana prometida fica com o desvio.',
         ]}
         descricao="O que os planos aprovados mandam secar, dia a dia, e o que de fato chegou."
       />
@@ -432,21 +482,21 @@ export default function CronogramaRecebimentos() {
         <>
           <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
             <KpiCard titulo="Planos em vigor" icone={GanttChart} valor={vigentes} detalhe="aprovados que valem no período" />
-            <KpiCard titulo="Chegadas previstas" icone={Truck} valor={previstas} detalhe="lotes de erva fresca no período" />
+            <KpiCard titulo="Previsões semanais" icone={Truck} valor={previstas} detalhe="semanas que tocam o período" />
             <KpiCard
-              titulo="Recebidas"
+              titulo="Cumpridas"
               icone={PackageCheck}
-              valor={contar('recebida')}
-              unidade={previstas ? `de ${previstas}` : undefined}
-              progresso={previstas ? (100 * contar('recebida')) / previstas : null}
+              valor={contar('cumprida')}
+              unidade={fechadas ? `de ${fechadas} fechadas` : undefined}
+              progresso={fechadas ? (100 * contar('cumprida')) / fechadas : null}
               tom="bom"
             />
             <KpiCard
-              titulo="Não chegaram"
+              titulo="Fora da previsão"
               icone={CircleAlert}
-              valor={contar('atrasada')}
-              tom={contar('atrasada') ? 'critico' : 'neutro'}
-              detalhe="data prevista passou sem recebimento"
+              valor={contar('fora_da_previsao')}
+              tom={contar('fora_da_previsao') ? 'critico' : 'neutro'}
+              detalhe="recebido diferente do previsto"
             />
           </div>
 
@@ -524,8 +574,8 @@ export default function CronogramaRecebimentos() {
           <Card>
             <CabecalhoCard
               icone={Truck}
-              titulo="Chegadas de erva fresca"
-              descricao="Previsões do período e o que foi recebido. O recebido substitui o previsto nas próximas simulações."
+              titulo="Previsões semanais e entregas"
+              descricao="Cada previsão é uma semana; as entregas são registradas no dia em que chegam. Qualquer diferença é desvio da previsão."
               acoes={
                 <>
                   {dados.chegadas.length > 0 && (
@@ -538,18 +588,19 @@ export default function CronogramaRecebimentos() {
               }
             />
             <Tabela
-              rotulo="Chegadas de erva fresca"
+              rotulo="Previsões semanais e entregas"
               colunas={colunas}
               linhas={dados.chegadas.map((c, i) => ({ ...c, chave: `${c.previsao_id ?? 'np'}-${i}` }))}
               chave={(c) => c.chave}
               vazio="Nenhuma chegada prevista ou registrada no período."
-              classeLinha={(c) => (c.situacao === 'atrasada' ? 'bg-red-50/40' : '')}
+              classeLinha={(c) => (c.situacao === 'fora_da_previsao' ? 'bg-red-50/40' : '')}
               acoes={
                 podeRegistrar
                   ? (c) =>
-                      c.previsao_id ? (
-                        <Button variant="secondary" tamanho="sm" icone={PackageCheck} onClick={() => abrirForm(c.previsao_id)}>
-                          Registrar chegada
+                      // Semana que ainda não começou não tem entrega (recebimento não pode ser futuro)
+                      c.previsao_id && c.situacao !== 'aberta' ? (
+                        <Button variant="secondary" tamanho="sm" icone={PackageCheck} onClick={() => abrirForm(c)}>
+                          Registrar entrega
                         </Button>
                       ) : null
                   : undefined
@@ -557,11 +608,11 @@ export default function CronogramaRecebimentos() {
             />
             <Legenda
               itens={[
-                { amostra: 'bg-verde-600', rotulo: 'Recebida', descricao: 'chegada registrada' },
-                { amostra: 'bg-cinza', rotulo: 'Aguardando', descricao: 'data prevista ainda não chegou' },
-                { amostra: 'bg-red-600', rotulo: 'Não chegou', descricao: 'data passou sem recebimento' },
-                { amostra: 'bg-blue-600', rotulo: 'Não prevista', descricao: 'chegou sem previsão cadastrada' },
-                { amostra: 'bg-red-700', rotulo: 'Desvio negativo', descricao: 'chegou menos do que o previsto' },
+                { amostra: 'bg-cinza', rotulo: 'Aberta', descricao: 'a semana ainda não começou (a previsão pode mudar)' },
+                { amostra: 'bg-amber-500', rotulo: 'Em andamento', descricao: 'semana começou; o produtor entrega até a sexta' },
+                { amostra: 'bg-verde-600', rotulo: 'Cumprida', descricao: 'recebido igual ao previsto' },
+                { amostra: 'bg-red-600', rotulo: 'Fora da previsão', descricao: 'recebido diferente do previsto (a mais, ou a menos depois da sexta)' },
+                { amostra: 'bg-blue-600', rotulo: 'Não prevista', descricao: 'chegou sem previsão da semana' },
               ]}
             />
           </Card>
@@ -572,10 +623,14 @@ export default function CronogramaRecebimentos() {
                 form.corrigindo
                   ? `Corrigir recebimento de ${form.corrigindo.erva.nome} (${ROTULO_ORIGEM[form.corrigindo.origem]})`
                   : form.previsao_id
-                    ? `Chegada da previsão #${form.previsao_id}`
+                    ? `Entrega da previsão #${form.previsao_id}`
                     : 'Chegada não prevista'
               }
-              descricao="Quanto de erva fresca chegou e quando."
+              descricao={
+                form.semana
+                  ? `Quanto de erva fresca chegou e em que dia (dentro da semana de ${formatarSemana(form.semana)}).`
+                  : 'Quanto de erva fresca chegou e em que dia.'
+              }
               icone={PackageCheck}
               largura="md"
               aoFechar={() => setForm(null)}
@@ -595,8 +650,8 @@ export default function CronogramaRecebimentos() {
                     </Select>
                   </>
                 )}
-                <Input label="Data da chegada" type="date" max={dados.hoje} value={form.data_recebimento}
-                  onChange={alterar('data_recebimento')} required />
+                <Input label="Data da entrega" type="date" min={limites(form.semana).min} max={limites(form.semana).max}
+                  value={form.data_recebimento} onChange={alterar('data_recebimento')} required />
                 <Input label="Kg de erva fresca recebidos" type="number" min="0.001" step="0.001" placeholder="ex.: 480"
                   value={form.kg_fresco} onChange={alterar('kg_fresco')} required />
                 <div className="sm:col-span-2">

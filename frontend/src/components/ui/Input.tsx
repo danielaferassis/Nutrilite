@@ -5,11 +5,13 @@ import { PADRAO_EMAIL, useValidacaoPt } from './validacao';
 export interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
   label?: string;
   error?: string;
+  /** Texto de apoio abaixo do campo (some quando há erro). */
+  ajuda?: string;
 }
 
 // Utilização do forwardRef para permitir a integração fluída com bibliotecas de formulários (ex: React Hook Form)
 export const Input = forwardRef<HTMLInputElement, InputProps>(
-  ({ label, error, className = '', id, onInvalid, onInput, ...props }, ref) => {
+  ({ label, error, ajuda, className = '', id, onInvalid, onInput, ...props }, ref) => {
     const inputId = id || (label ? label.toLowerCase().replace(/\s+/g, '-') : undefined);
     const validacao = useValidacaoPt(ref, props.value ?? props.checked);
     const pattern = props.pattern ?? (props.type === 'email' ? PADRAO_EMAIL : undefined);
@@ -37,7 +39,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
             ${className}
           `}
           aria-invalid={!!error}
-          aria-describedby={error ? `${inputId}-error` : undefined}
+          aria-describedby={error ? `${inputId}-error` : ajuda ? `${inputId}-ajuda` : undefined}
           {...props}
           ref={validacao.ref}
           pattern={pattern}
@@ -50,11 +52,15 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
             onInput?.(e);
           }}
         />
-        {error && (
+        {error ? (
           <span id={`${inputId}-error`} className="text-xs text-red-600 mt-1">
             {error}
           </span>
-        )}
+        ) : ajuda ? (
+          <span id={`${inputId}-ajuda`} className="text-xs text-suave">
+            {ajuda}
+          </span>
+        ) : null}
       </div>
     );
   }

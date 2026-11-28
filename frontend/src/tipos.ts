@@ -173,42 +173,68 @@ export interface Demanda {
   criado_por: UsuarioResumo;
 }
 
+/** Ajuste do PCP no kg de uma previsão já travada (com motivo). */
+export interface AjustePrevisao {
+  id: number;
+  kg_anterior: string;
+  kg_novo: string;
+  motivo: string;
+  ajustado_por: UsuarioResumo;
+  ajustado_em: string;
+}
+
+/**
+ * Previsão SEMANAL de erva fresca: o produtor promete kg para a semana, sem dia certo.
+ * Muda até o domingo anterior; a partir da segunda-feira fica travada (só o PCP ajusta, com motivo).
+ */
 export interface Previsao {
   id: number;
   erva: Resumo;
   origem: Origem;
-  data_chegada: string;
+  /** Segunda-feira da semana (YYYY-MM-DD). */
+  semana: string;
+  /** Sexta-feira: último dia para o produtor entregar. */
+  prazo_entrega: string;
   kg_fresco: string;
-  /** Talhão da fazenda, quando veio da planilha de programação. */
+  /** Talhão ou identificação livre do produtor. */
   talhao: string | null;
   observacao: string | null;
-  /** Já tem recebimento: não pode mais ser alterada nem removida. */
+  /** Veio da planilha de acompanhamento (a reimportação sincroniza só estas). */
+  importada: boolean;
+  /** Já tem entrega registrada. */
   recebida: boolean;
+  /** A semana já começou. */
+  travada: boolean;
+  ajustes: AjustePrevisao[];
   criado_por: UsuarioResumo;
 }
 
-/** Previsão que a importação da planilha cria, altera ou remove. */
+/** Previsão semanal que a importação da planilha cria, altera ou remove. */
 export interface LinhaImportacaoPrevisao {
-  talhao: string;
-  data_chegada: string;
+  semana: string;
   /** kg novo (null ao remover). */
   kg_fresco: string | null;
   /** kg que está no sistema (alterar/remover). */
   kg_atual: string | null;
   previsao_id: number | null;
+  /** Linha da planilha (criar/alterar). */
+  linha: number | null;
 }
 
-/** Prévia (aplicada = false) ou resultado da importação da planilha de programação. */
+/** Prévia (aplicada = false) ou resultado da importação da planilha de acompanhamento. */
 export interface ImportacaoPrevisoes {
   aplicada: boolean;
+  /** Só as abas visíveis. */
   abas: string[];
   aba: string;
-  erva_na_planilha: string | null;
+  /** Cabeçalho lido como kg in natura, ex.: "In Natura kg". */
+  coluna_kg: string | null;
   erva_sugerida_id: number | null;
   /** Erva usada na comparação; null = falta escolher. */
   erva_id: number | null;
+  /** Pelo nome da aba ("Pesquisa" = P&D); null = a aba mistura origens ou não indica. */
+  origem_sugerida: Origem | null;
   origem: Origem;
-  talhoes: string[];
   de: string | null;
   ate: string | null;
   total_kg: string;
@@ -305,7 +331,11 @@ export interface PlanoDetalhe extends PlanoResumo, ResultadoSimulacao {
   parametros: { dias_operacao: number[] | null; [chave: string]: unknown };
 }
 
-export type SituacaoChegada = 'recebida' | 'aguardando' | 'atrasada' | 'nao_prevista';
+/**
+ * Situação da previsão da semana: aberta (ainda não começou), em_andamento (até a sexta),
+ * cumprida (recebido = previsto), fora_da_previsao (qualquer diferença), nao_prevista (entrega sem previsão).
+ */
+export type SituacaoChegada = 'aberta' | 'em_andamento' | 'cumprida' | 'fora_da_previsao' | 'nao_prevista';
 
 export interface Recebimento {
   id: number;
@@ -318,16 +348,25 @@ export interface Recebimento {
   registrado_por: UsuarioResumo;
 }
 
+/** A previsão de uma semana e as entregas diárias dela, ou uma chegada não prevista. */
 export interface Chegada {
   previsao_id: number | null;
   erva: Resumo;
   origem: Origem;
-  data_prevista: string | null;
+  /** Segunda-feira; null = chegada não prevista. */
+  semana: string | null;
+  /** Sexta da semana. */
+  prazo_entrega: string | null;
   kg_previsto: string | null;
   recebimentos: Recebimento[];
   kg_recebido: string;
+  /** recebido − previsto; null sem previsão ou com a semana aberta e nada recebido. */
   desvio_kg: string | null;
+  desvio_pct: number | null;
   situacao: SituacaoChegada;
+  /** O PCP ajustou o kg depois de a semana travar. */
+  ajustada: boolean;
+  talhao: string | null;
 }
 
 /** Dias seguidos (inclusivos) em que um plano aprovado vale. */

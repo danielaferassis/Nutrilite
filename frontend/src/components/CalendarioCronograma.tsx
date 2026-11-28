@@ -1,6 +1,6 @@
-import { Truck } from 'lucide-react';
+import { CalendarClock, Truck } from 'lucide-react';
 
-import { DIAS_SEMANA, formatarKg } from '../formatar';
+import { DIAS_SEMANA, ROTULO_SITUACAO, formatarKg } from '../formatar';
 import { Cronograma as CronogramaT, SituacaoChegada } from '../tipos';
 import { CORES_ERVA } from './ResultadoPlano';
 import { Legenda } from './ui';
@@ -13,9 +13,10 @@ const DIA_MS = 86_400_000;
 const diaSemana = (d: string) => (new Date(utc(d)).getUTCDay() + 6) % 7;
 
 const COR_CHEGADA: Record<SituacaoChegada, string> = {
-  recebida: 'border-verde-600/40 bg-verde-50 text-verde-700',
-  aguardando: 'border-borda bg-white text-suave',
-  atrasada: 'border-red-300 bg-red-50 text-red-700',
+  aberta: 'border-borda bg-white text-suave',
+  em_andamento: 'border-amber-300 bg-amber-50 text-amber-800',
+  cumprida: 'border-verde-600/40 bg-verde-50 text-verde-700',
+  fora_da_previsao: 'border-red-300 bg-red-50 text-red-700',
   nao_prevista: 'border-blue-200 bg-blue-50 text-blue-800',
 };
 
@@ -47,9 +48,13 @@ export default function CalendarioCronograma({ dados }: { dados: CronogramaT }) 
       });
     return [...soma.values()].sort((a, b) => a.secador.localeCompare(b.secador));
   };
-  // Chegada aparece no dia previsto; a não prevista, no dia em que chegou
-  const chegadas = (d: string) =>
-    dados.chegadas.filter((c) => (c.data_prevista ?? c.recebimentos[0]?.data_recebimento) === d);
+  // Previsão semanal: aparece na sexta (prazo de entrega), com a situação da semana
+  const prazos = (d: string) => dados.chegadas.filter((c) => c.prazo_entrega === d);
+  // Entregas reais: cada uma no dia em que chegou
+  const entregas = (d: string) =>
+    dados.chegadas.flatMap((c) =>
+      c.recebimentos.filter((r) => r.data_recebimento === d).map((r) => ({ chegada: c, recebimento: r }))
+    );
 
   return (
     <div>
@@ -65,8 +70,9 @@ export default function CalendarioCronograma({ dados }: { dados: CronogramaT }) 
           const hoje = d === dados.hoje;
           const plano = planoDoDia(d);
           const itens = secagem(d);
-          const cheg = chegadas(d);
-          const vazio = itens.length === 0 && cheg.length === 0;
+          const prazo = prazos(d);
+          const cheg = entregas(d);
+          const vazio = itens.length === 0 && cheg.length === 0 && prazo.length === 0;
           return (
             <div
               key={d}
@@ -98,15 +104,29 @@ export default function CalendarioCronograma({ dados }: { dados: CronogramaT }) 
                   <span className="opacity-90">{formatarKg(i.kg)}</span>
                 </div>
               ))}
-              {cheg.map((c, k) => (
+              {cheg.map(({ chegada: c, recebimento: r }) => (
                 <div
-                  key={`c${c.previsao_id ?? 'np'}-${k}`}
-                  title={`Chegada de ${c.erva.nome}${c.kg_previsto ? `: ${formatarKg(c.kg_previsto)} previstos` : ''}`}
-                  className={`flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] ${COR_CHEGADA[c.situacao]}`}
+                  key={`r${r.id}`}
+                  title={`Entrega de ${c.erva.nome}: ${formatarKg(r.kg_fresco)}${c.previsao_id === null ? ' (não prevista)' : ''}`}
+                  className={`flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] ${
+                    c.previsao_id === null ? COR_CHEGADA.nao_prevista : 'border-verde-600/40 bg-verde-50 text-verde-700'
+                  }`}
                 >
                   <Truck aria-hidden="true" className="size-3 shrink-0" />
                   <span className="truncate">
-                    {c.erva.nome} {formatarKg(c.kg_previsto ?? c.kg_recebido)}
+                    {c.erva.nome} {formatarKg(r.kg_fresco)}
+                  </span>
+                </div>
+              ))}
+              {prazo.map((c) => (
+                <div
+                  key={`p${c.previsao_id}`}
+                  title={`Prazo da previsão semanal de ${c.erva.nome}: ${formatarKg(c.kg_previsto!)} previstos, ${formatarKg(c.kg_recebido)} recebidos (${ROTULO_SITUACAO[c.situacao]})`}
+                  className={`flex items-center gap-1 rounded-md border border-dashed px-1.5 py-0.5 text-[11px] ${COR_CHEGADA[c.situacao]}`}
+                >
+                  <CalendarClock aria-hidden="true" className="size-3 shrink-0" />
+                  <span className="truncate">
+                    {c.erva.nome} {formatarKg(c.kg_recebido)}/{formatarKg(c.kg_previsto!)}
                   </span>
                 </div>
               ))}
@@ -126,9 +146,10 @@ export default function CalendarioCronograma({ dados }: { dados: CronogramaT }) 
             descricao: i === 0 ? 'cada bloco: secador · erva · kg de fresco' : undefined,
           })),
           { amostra: 'bg-verde-100', rotulo: 'v1, v2…', descricao: 'plano aprovado que vale no dia' },
-          { amostra: 'border border-borda bg-white', rotulo: 'Caminhão', descricao: 'chegada de erva fresca prevista' },
-          { amostra: 'bg-verde-50 border border-verde-600/40', rotulo: 'Chegada verde', descricao: 'recebida' },
-          { amostra: 'bg-red-50 border border-red-300', rotulo: 'Chegada vermelha', descricao: 'não chegou' },
+          { amostra: 'bg-verde-50 border border-verde-600/40', rotulo: 'Caminhão', descricao: 'entrega de erva fresca no dia (azul: não prevista)' },
+          { amostra: 'border border-dashed border-borda bg-white', rotulo: 'Relógio', descricao: 'prazo da previsão semanal (sexta): recebido/previsto' },
+          { amostra: 'bg-amber-50 border border-amber-300', rotulo: 'Amarelo', descricao: 'semana em andamento' },
+          { amostra: 'bg-red-50 border border-red-300', rotulo: 'Vermelho', descricao: 'fora da previsão (qualquer diferença)' },
         ]}
       />
     </div>

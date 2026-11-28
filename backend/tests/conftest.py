@@ -7,7 +7,7 @@ A view `vw_permissao_usuario` vira uma tabela simples: o teste grava nela
 quais funcionalidades cada usuário tem e o router faz a checagem real.
 """
 
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 import pytest
@@ -16,6 +16,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app import calendario
 from app.acesso import get_usuario_atual
 from app.database import Base, get_db
 from app.main import app
@@ -30,6 +31,7 @@ from app.models import (
     Plano,
     PlanoAlocacao,
     PlanoPendencia,
+    PrevisaoAjuste,
     PrevisaoOferta,
     Recebimento,
     Rendimento,
@@ -62,6 +64,18 @@ PERMISSOES = {
     ADMIN_CADASTRO: ["cadastro.gerenciar"],
 }
 
+# "Hoje" fixo para todos os testes: sábado. A semana de 30/11/2026 ainda está
+# aberta (previsão editável) e as anteriores já travaram (app/semanas.py).
+# Teste que precisa de outro dia sobrescreve com monkeypatch.
+HOJE = date(2026, 11, 28)
+SEMANA = date(2026, 11, 30)  # segunda-feira da próxima semana (aberta)
+HOJE_REAL = calendario.hoje  # para o teste que confere o fuso da fazenda
+
+
+@pytest.fixture(autouse=True)
+def hoje_padrao(monkeypatch):
+    monkeypatch.setattr(calendario, "hoje", lambda: HOJE)
+
 
 @pytest.fixture
 def db():
@@ -92,7 +106,7 @@ def db():
                 )
     tabelas = [
         Erva.__table__, Secador.__table__, Capacidade.__table__, Rendimento.__table__,
-        Demanda.__table__, PrevisaoOferta.__table__,
+        Demanda.__table__, PrevisaoOferta.__table__, PrevisaoAjuste.__table__,
         Plano.__table__, PlanoAlocacao.__table__, PlanoPendencia.__table__,
         BloqueioSecador.__table__, Recebimento.__table__,
     ]
@@ -151,7 +165,14 @@ def demanda(db, **campos):
 
 
 def lote(db, **campos):
-    valores = {"erva_id": 1, "origem": Origem.PROCOMPETE, "data_chegada": date(2026, 12, 1),
+    """Previsão semanal. `data_chegada` (atalho) vira a segunda-feira da semana do dia:
+    o motor recebe o saldo na sexta dessa semana (app/semanas.py)."""
+    if "data_chegada" in campos:
+        dia = campos.pop("data_chegada")
+        campos["semana"] = dia - timedelta(days=dia.weekday())
+    valores = {"erva_id": 1, "origem": Origem.PROCOMPETE, "semana": SEMANA,
                "kg_fresco": Decimal(800), "criado_por_id": FONTE_A, **campos}
-    db.add(PrevisaoOferta(**valores))
+    previsao = PrevisaoOferta(**valores)
+    db.add(previsao)
     db.commit()
+    return previsao

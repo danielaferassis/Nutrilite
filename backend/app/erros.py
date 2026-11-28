@@ -30,7 +30,7 @@ ROTULOS = {
     "desidratado_por_moido": "Rendimento desidratado por moído",
     "dia": "Dia",
     "dias_operacao": "Dias de operação",
-    "data_chegada": "Data de chegada",
+    "semana": "Semana",
     "data_prevista": "Data prevista",
     "data_recebimento": "Data de recebimento",
     "email": "E-mail",

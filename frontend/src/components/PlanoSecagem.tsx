@@ -193,8 +193,15 @@ export default function PlanoSecagem() {
     });
   };
 
+  // Mudou o pedido: o resultado na tela deixou de corresponder a ele (simule de novo)
+  const mudarPedido = <T,>(definir: (valor: T) => void) => (valor: T) => {
+    definir(valor);
+    setSimulacao(null);
+  };
+  const definirDias = mudarPedido(setDias);
+
   const alternarDia = (dia: number) =>
-    setDias(dias.includes(dia) ? dias.filter((d) => d !== dia) : [...dias, dia].sort());
+    definirDias(dias.includes(dia) ? dias.filter((d) => d !== dia) : [...dias, dia].sort());
 
   const resultadoAberto = simulacao ?? plano;
 
@@ -223,8 +230,8 @@ export default function PlanoSecagem() {
           />
           <form onSubmit={simular} className="space-y-5">
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              <Input label="Início" type="date" value={inicio} onChange={(e) => setInicio(e.target.value)} required />
-              <Input label="Fim" type="date" value={fim} onChange={(e) => setFim(e.target.value)} required />
+              <Input label="Início" type="date" value={inicio} onChange={(e) => mudarPedido(setInicio)(e.target.value)} required />
+              <Input label="Fim" type="date" value={fim} min={inicio} onChange={(e) => mudarPedido(setFim)(e.target.value)} required />
               <div className="sm:col-span-2">
                 <Input
                   label="Observação (ao salvar)"
@@ -235,7 +242,7 @@ export default function PlanoSecagem() {
                 />
               </div>
             </div>
-            <DiasOperacao dias={dias} alternar={alternarDia} definir={setDias} />
+            <DiasOperacao dias={dias} alternar={alternarDia} definir={definirDias} />
             <div className="flex flex-col-reverse gap-3 border-t border-borda pt-4 sm:flex-row sm:justify-end">
               <Button
                 type="button"

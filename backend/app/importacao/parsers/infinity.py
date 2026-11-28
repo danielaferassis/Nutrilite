@@ -28,7 +28,9 @@ from app.importacao.contexto import ContextoImportacao, ErroImportacao
 from app.models import ApontamentoSecagem, Erva, Secador
 from app.texto import normalizar
 
-# campo → nomes aceitos no cabeçalho (comparados sem acento e sem caixa)
+# campo → nomes aceitos no cabeçalho (comparados sem acento e sem caixa).
+# O export real do formulário de secagem (ii9A18) usa os nomes longos: "Quantidade
+# Alimentada" é o fresco que entrou na carga ("Quantidade Envasada", o seco, não é lida).
 COLUNAS = {
     "processo": ("Processo",),
     "turno": ("Turno",),
@@ -36,12 +38,12 @@ COLUNAS = {
     "produto": ("Produto",),
     "lote": ("Produto (Lote)", "Lote"),
     "batch": ("Batch-SB", "Batch"),
-    "quantidade": ("Quantidade",),
-    "temperatura": ("Temperatura",),
-    "hora_inicial": ("Hora Inicial",),
-    "hora_final": ("Hora Final",),
-    "duracao": ("Duração",),
-    "observacao": ("Observações", "Observação", "Obs"),
+    "quantidade": ("Quantidade", "Quantidade Alimentada"),
+    "temperatura": ("Temperatura", "Temperatura Secador ºC"),
+    "hora_inicial": ("Hora Inicial", "Hora Início do Processo"),
+    "hora_final": ("Hora Final", "Hora Final do Processo"),
+    "duracao": ("Duração", "Duração Processo Secador mn"),
+    "observacao": ("Observações", "Observação", "Obs", "Comentário"),
 }
 OBRIGATORIAS = ("processo", "data", "produto", "quantidade", "hora_inicial", "hora_final")
 ROTULO = {campo: nomes[0] for campo, nomes in COLUNAS.items()}

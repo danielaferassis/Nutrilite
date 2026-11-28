@@ -4,18 +4,20 @@ Junta, para um período:
 - a linha do tempo dos planos aprovados e substituídos, e os trechos em que cada
   aprovado vale (em cada dia, o aprovado mais recente que cobre o dia);
 - as alocações do plano que vale em cada dia;
-- as chegadas previstas com a situação de cada uma e o desvio do recebido.
+- as previsões semanais com as entregas diárias de cada uma, o desvio
+  (recebido − previsto) e a situação da semana (app/semanas.py), e as chegadas
+  não previstas.
 """
 
 import logging
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, joinedload, selectinload
 
-from app import calendario
+from app import calendario, semanas
 from app.acesso import requer_alguma_permissao
 from app.database import get_db
 from app.models import Plano, PlanoAlocacao, PrevisaoOferta, Recebimento, StatusPlano
@@ -44,12 +46,6 @@ router = APIRouter(
 )
 
 
-def _situacao(previsao: PrevisaoOferta, hoje: date) -> str:
-    if previsao.recebimentos:
-        return "recebida"
-    return "atrasada" if previsao.data_chegada < hoje else "aguardando"
-
-
 def _alocacao(alocacao: PlanoAlocacao, versao: int) -> AlocacaoCronograma:
     campos = {c: getattr(alocacao, c) for c in AlocacaoCronograma.model_fields if c != "versao"}
     return AlocacaoCronograma(**campos, versao=versao)
@@ -57,16 +53,24 @@ def _alocacao(alocacao: PlanoAlocacao, versao: int) -> AlocacaoCronograma:
 
 def _chegada_prevista(previsao: PrevisaoOferta, hoje: date) -> ChegadaCronograma:
     recebido = sum((r.kg_fresco for r in previsao.recebimentos), Decimal(0))
+    situacao = semanas.situacao(previsao.semana, previsao.kg_fresco, recebido, hoje)
+    # Semana aberta sem entrega ainda não tem desvio; daí em diante, sempre (até 0)
+    tem_desvio = situacao != "aberta" or previsao.recebimentos
+    desvio = recebido - previsao.kg_fresco if tem_desvio else None
     return ChegadaCronograma(
         previsao_id=previsao.id,
         erva=previsao.erva,
         origem=previsao.origem,
-        data_prevista=previsao.data_chegada,
+        semana=previsao.semana,
+        prazo_entrega=semanas.prazo_entrega(previsao.semana),
         kg_previsto=previsao.kg_fresco,
         recebimentos=previsao.recebimentos,
         kg_recebido=recebido,
-        desvio_kg=recebido - previsao.kg_fresco if previsao.recebimentos else None,
-        situacao=_situacao(previsao, hoje),
+        desvio_kg=desvio,
+        desvio_pct=None if desvio is None else round(float(100 * desvio / previsao.kg_fresco), 1),
+        situacao=situacao,
+        ajustada=bool(previsao.ajustes),
+        talhao=previsao.talhao,
     )
 
 
@@ -75,12 +79,15 @@ def _chegada_nao_prevista(recebimento: Recebimento) -> ChegadaCronograma:
         previsao_id=None,
         erva=recebimento.erva,
         origem=recebimento.origem,
-        data_prevista=None,
+        semana=None,
+        prazo_entrega=None,
         kg_previsto=None,
         recebimentos=[recebimento],
         kg_recebido=recebimento.kg_fresco,
         desvio_kg=None,
+        desvio_pct=None,
         situacao="nao_prevista",
+        ajustada=False,
     )
 
 
@@ -119,7 +126,7 @@ def get_cronograma(de: date, ate: date, db: Session = Depends(get_db)):
         .order_by(PlanoAlocacao.dia, PlanoAlocacao.secador, PlanoAlocacao.id)
     ).all()
 
-    # Previsões do período, e as de fora dele que foram recebidas dentro dele
+    # Previsões das semanas que tocam o período, e as de fora dele recebidas dentro dele
     recebida_no_periodo = PrevisaoOferta.recebimentos.any(
         (Recebimento.data_recebimento >= de) & (Recebimento.data_recebimento <= ate)
     )
@@ -129,14 +136,15 @@ def get_cronograma(de: date, ate: date, db: Session = Depends(get_db)):
             joinedload(PrevisaoOferta.erva),
             selectinload(PrevisaoOferta.recebimentos).joinedload(Recebimento.erva),
             selectinload(PrevisaoOferta.recebimentos).joinedload(Recebimento.registrado_por),
+            selectinload(PrevisaoOferta.ajustes),
         )
         .where(
             or_(
-                (PrevisaoOferta.data_chegada >= de) & (PrevisaoOferta.data_chegada <= ate),
+                (PrevisaoOferta.semana >= de - timedelta(days=6)) & (PrevisaoOferta.semana <= ate),
                 recebida_no_periodo,
             )
         )
-        .order_by(PrevisaoOferta.data_chegada, PrevisaoOferta.id)
+        .order_by(PrevisaoOferta.semana, PrevisaoOferta.id)
     ).all()
     nao_previstas = db.scalars(
         select(Recebimento)

@@ -246,6 +246,9 @@ def delete_plano(
     db: Session = Depends(get_db),
 ):
     plano = get_plano_or_404(plano_id, db)
+    # Trava a linha (e relê o status) antes de conferir: sem isso, uma aprovação
+    # simultânea podia terminar entre a leitura e o delete e o aprovado sumia
+    _travar(db, Plano.id == plano_id)
     if plano.status != StatusPlano.RASCUNHO:
         # Aprovado e substituído são histórico: não se apagam
         raise HTTPException(status_code=409, detail="Só rascunhos podem ser removidos")

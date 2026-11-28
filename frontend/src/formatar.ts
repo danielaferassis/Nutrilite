@@ -18,13 +18,17 @@ export const formatarHoras = (valor: number | string) => `${formatarNumero(valor
 /** Percentual do backend; null = não aplicável (denominador zero ou dado ausente), nunca 0%. */
 export const formatarPct = (valor: number | null) => (valor === null ? 'n/a' : `${formatarNumero(valor)}%`);
 
+const isoLocal = (data: Date) => {
+  const mes = String(data.getMonth() + 1).padStart(2, '0');
+  const dia = String(data.getDate()).padStart(2, '0');
+  return `${data.getFullYear()}-${mes}-${dia}`;
+};
+
 /** Data local de hoje em ISO (yyyy-mm-dd), somando `dias`. */
 export const hojeIso = (dias = 0) => {
   const data = new Date();
   data.setDate(data.getDate() + dias);
-  const mes = String(data.getMonth() + 1).padStart(2, '0');
-  const dia = String(data.getDate()).padStart(2, '0');
-  return `${data.getFullYear()}-${mes}-${dia}`;
+  return isoLocal(data);
 };
 
 export const ROTULO_ESTAGIO: Record<Estagio, string> = {
@@ -56,10 +60,31 @@ export const ROTULO_PENDENCIA: Record<TipoPendencia, string> = {
 export const DIAS_SEMANA = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
 
 export const ROTULO_SITUACAO: Record<SituacaoChegada, string> = {
-  recebida: 'Recebida',
-  aguardando: 'Aguardando',
-  atrasada: 'Não chegou',
+  aberta: 'Aberta',
+  em_andamento: 'Em andamento',
+  cumprida: 'Cumprida',
+  fora_da_previsao: 'Fora da previsão',
   nao_prevista: 'Não prevista',
+};
+
+/** Segunda-feira (yyyy-mm-dd) da semana de `iso`, sem `new Date(iso)` (que desloca pelo fuso). */
+export const segundaDaSemana = (iso: string) => {
+  const [ano, mes, dia] = iso.slice(0, 10).split('-').map(Number);
+  const data = new Date(ano, mes - 1, dia);
+  data.setDate(data.getDate() - ((data.getDay() + 6) % 7)); // getDay: 0 = domingo
+  return isoLocal(data);
+};
+
+/** Soma `dias` a uma data ISO (yyyy-mm-dd). */
+export const somarDias = (iso: string, dias: number) => {
+  const [ano, mes, dia] = iso.slice(0, 10).split('-').map(Number);
+  return isoLocal(new Date(ano, mes - 1, dia + dias));
+};
+
+/** "30/11 a 06/12/2026" para a semana que começa em `segunda`. */
+export const formatarSemana = (segunda: string) => {
+  const fim = somarDias(segunda, 6);
+  return `${formatarData(segunda).slice(0, 5)} a ${formatarData(fim)}`;
 };
 
 /** Planos aprovados que um novo aprovado vai substituir, ao menos em parte (horizontes que se cruzam). */

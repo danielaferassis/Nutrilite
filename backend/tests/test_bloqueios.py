@@ -82,9 +82,9 @@ def test_remove_bloqueio(cliente, com_secador):
 
 
 def test_simulacao_nao_aloca_no_secador_bloqueado(cliente, cadastro):
-    lote(cadastro)  # chega 01/12, espera até 04/12
+    lote(cadastro)  # semana de 30/11: o saldo chega na sexta 04/12 e espera até 07/12
     cadastro.add(BloqueioSecador(
-        secador_id=1, inicio=date(2026, 12, 1), fim=date(2026, 12, 2),
+        secador_id=1, inicio=date(2026, 12, 4), fim=date(2026, 12, 5),
         motivo="Manutenção", criado_por_id=PCP,
     ))
     cadastro.commit()
@@ -95,7 +95,7 @@ def test_simulacao_nao_aloca_no_secador_bloqueado(cliente, cadastro):
     }).json()
 
     dias = {a["dia"] for a in corpo["alocacoes"]}
-    assert dias and min(dias) == "2026-12-03"
+    assert dias and min(dias) == "2026-12-06"
     # 5 dias livres de 7: o denominador da ocupação desconta o bloqueio
     assert corpo["kpis"]["horas_disponiveis"]["SEC-1"] == 24 * 5
 

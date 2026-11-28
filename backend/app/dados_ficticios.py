@@ -24,7 +24,7 @@ from decimal import Decimal as D
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import calendario
+from app import calendario, semanas
 from app.models import (
     BloqueioSecador,
     Capacidade,
@@ -120,26 +120,33 @@ def carregar(db: Session, usuario: Usuario, hoje: date | None = None) -> None:
     # Fora do domingo: com a fábrica parada, a manutenção não teria efeito visível
     manutencao = dia(3) if dia(3).weekday() != 6 else dia(4)
 
-    def lote(codigo: str, origem: Origem, chegada: int, kg: str) -> PrevisaoOferta:
+    # Previsões semanais (app/semanas.py): semana(0) é a atual, já travada
+    atual = semanas.inicio_da_semana(hoje)
+
+    def semana(n: int) -> date:
+        return atual + timedelta(weeks=n)
+
+    def previsao(codigo: str, origem: Origem, n: int, kg: str) -> PrevisaoOferta:
         return PrevisaoOferta(
-            erva_id=ervas[codigo].id, origem=origem, data_chegada=dia(chegada), kg_fresco=D(kg),
+            erva_id=ervas[codigo].id, origem=origem, semana=semana(n), kg_fresco=D(kg),
             criado_por_id=usuario.id, observacao="Dado fictício",
         )
 
+    em_andamento = previsao("PICAO", Origem.FAZENDA_PROPRIA, 0, "500")
     db.add_all([
-        demanda("CAMOMILA", "150", Estagio.MOIDO, 6, prioridade=1),
-        demanda("PICAO", "200", Estagio.DESIDRATADO, 5),
-        demanda("SALSA", "80", Estagio.MOIDO, 10),
-        demanda("FIBRA", "30", Estagio.MOIDO, 9),
-        lote("CAMOMILA", Origem.PROCOMPETE, 1, "600"),
-        lote("CAMOMILA", Origem.FAZENDA_PROPRIA, 3, "6000"),  # grande demais: vira perda
-        lote("PICAO", Origem.FAZENDA_PROPRIA, 1, "500"),
-        lote("PICAO", Origem.PD, 4, "400"),
-        lote("SALSA", Origem.PROCOMPETE, 2, "400"),
-        lote("SALSA", Origem.PROCOMPETE, 8, "300"),
-        # Lote único e pequeno: a fibra encerra a campanha cedo e, no mesmo dia,
+        demanda("CAMOMILA", "150", Estagio.MOIDO, 13, prioridade=1),
+        demanda("PICAO", "200", Estagio.DESIDRATADO, 12),
+        demanda("SALSA", "80", Estagio.MOIDO, 17),
+        demanda("FIBRA", "30", Estagio.MOIDO, 16),
+        previsao("CAMOMILA", Origem.PROCOMPETE, 0, "600"),
+        em_andamento,
+        previsao("CAMOMILA", Origem.FAZENDA_PROPRIA, 1, "6000"),  # grande demais: vira perda
+        previsao("PICAO", Origem.PD, 1, "400"),
+        previsao("SALSA", Origem.PROCOMPETE, 1, "400"),
+        previsao("SALSA", Origem.PROCOMPETE, 2, "300"),
+        # Previsão única e pequena: a fibra encerra a campanha cedo e, no mesmo dia,
         # o secador troca de erva (regra confirmada pelo PCP em 21/10)
-        lote("FIBRA", Origem.PD, 3, "120"),
+        previsao("FIBRA", Origem.PD, 1, "120"),
         BloqueioSecador(
             secador_id=secadores["SCB02"].id, inicio=manutencao, fim=manutencao,
             motivo="Manutenção preventiva (fictícia)", criado_por_id=usuario.id,
@@ -147,24 +154,26 @@ def carregar(db: Session, usuario: Usuario, hoje: date | None = None) -> None:
     ])
     db.flush()
 
-    # Histórico (dias passados): o que foi previsto e o que chegou de fato
-    def recebido(previsao: PrevisaoOferta, chegada: int, kg: str) -> Recebimento:
+    # Histórico: o que foi previsto por semana e o que chegou de fato, por dia
+    def recebido(previsao: PrevisaoOferta, dias_depois_da_segunda: int, kg: str) -> Recebimento:
         return Recebimento(
             previsao_id=previsao.id, erva_id=previsao.erva_id, origem=previsao.origem,
-            data_recebimento=dia(chegada), kg_fresco=D(kg), registrado_por_id=usuario.id,
-            observacao="Dado fictício",
+            data_recebimento=previsao.semana + timedelta(days=dias_depois_da_segunda),
+            kg_fresco=D(kg), registrado_por_id=usuario.id, observacao="Dado fictício",
         )
 
-    menor = lote("CAMOMILA", Origem.PROCOMPETE, -10, "500")
-    atrasada = lote("PICAO", Origem.FAZENDA_PROPRIA, -8, "300")
-    no_prazo = lote("PICAO", Origem.PD, -4, "200")
-    nao_veio = lote("SALSA", Origem.PROCOMPETE, -6, "250")
-    db.add_all([menor, atrasada, no_prazo, nao_veio])
+    menor = previsao("CAMOMILA", Origem.PROCOMPETE, -2, "500")  # veio menos
+    cumprida = previsao("PICAO", Origem.FAZENDA_PROPRIA, -2, "300")  # em duas entregas
+    maior = previsao("PICAO", Origem.PD, -1, "200")  # veio mais
+    nao_veio = previsao("SALSA", Origem.PROCOMPETE, -1, "250")
+    db.add_all([menor, cumprida, maior, nao_veio])
     db.flush()
     db.add_all([
-        recebido(menor, -10, "420"),
-        recebido(atrasada, -7, "300"),
-        recebido(no_prazo, -4, "210"),
+        recebido(menor, 1, "420"),
+        recebido(cumprida, 1, "180"),
+        recebido(cumprida, 4, "120"),
+        recebido(maior, 3, "210"),
+        recebido(em_andamento, 0, "200"),  # entrega parcial na segunda desta semana
         Recebimento(
             erva_id=ervas["SALSA"].id, origem=Origem.FAZENDA_PROPRIA, data_recebimento=dia(-3),
             kg_fresco=D(80), registrado_por_id=usuario.id,
@@ -172,4 +181,4 @@ def carregar(db: Session, usuario: Usuario, hoje: date | None = None) -> None:
         ),
     ])
     db.commit()
-    log.info("Dados fictícios carregados (5 ervas, 3 secadores, 4 demandas, 11 previsões)")
+    log.info("Dados fictícios carregados (5 ervas, 3 secadores, 4 demandas, 11 previsões semanais)")

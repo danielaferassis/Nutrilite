@@ -3,7 +3,7 @@ import { useState } from 'react';
 
 import { apiFetch } from '../api';
 import { useFeedback } from '../feedback';
-import { ROTULO_ORIGEM, formatarData, formatarKg } from '../formatar';
+import { ROTULO_ORIGEM, formatarKg, formatarSemana } from '../formatar';
 import { logger } from '../logger';
 import { Erva, ImportacaoPrevisoes as Resultado, LinhaImportacaoPrevisao, Origem } from '../tipos';
 import { Alerta, AreaArquivo, Button, Etiqueta, Select } from './ui';
@@ -11,7 +11,8 @@ import { Alerta, AreaArquivo, Button, Etiqueta, Select } from './ui';
 interface Escolhas {
   aba: string;
   erva_id: string;
-  origem: Origem;
+  /** '' = deixa o servidor sugerir pelo nome da aba ("Pesquisa" = P&D). */
+  origem: Origem | '';
 }
 
 const formulario = (arquivo: File, escolhas: Partial<Escolhas>) => {
@@ -30,8 +31,9 @@ function Lista({ titulo, linhas, kg }: { titulo: string; linhas: LinhaImportacao
       <summary className="cursor-pointer font-medium">{titulo} ({linhas.length})</summary>
       <ul className="mt-1 max-h-40 overflow-auto pl-4 text-suave">
         {linhas.map((l) => (
-          <li key={`${l.talhao}-${l.data_chegada}`}>
-            {formatarData(l.data_chegada)} · {l.talhao} · {kg(l)}
+          <li key={l.semana}>
+            Semana {formatarSemana(l.semana)} · {kg(l)}
+            {l.linha !== null && <span className="text-xs"> (linha {l.linha})</span>}
           </li>
         ))}
       </ul>
@@ -40,13 +42,15 @@ function Lista({ titulo, linhas, kg }: { titulo: string; linhas: LinhaImportacao
 }
 
 /**
- * Importa a planilha "Programação Produção Ervas" (uma aba por erva, colunas por talhão).
- * Primeiro mostra a prévia (nada gravado); a confirmação sincroniza as previsões da aba.
+ * Importa a planilha "Acompanhamento Produção de Ervas": em cada aba de erva, a coluna
+ * "In Natura kg" (no agrião, "Volume (kg)") de cada semana vira uma previsão semanal.
+ * Primeiro mostra a prévia (nada gravado); a confirmação sincroniza as semanas da aba
+ * que ainda não começaram.
  */
 export default function ImportacaoPrevisoes({ ervas, aoImportar }: { ervas: Erva[]; aoImportar: () => void }) {
   const feedback = useFeedback();
   const [arquivo, setArquivo] = useState<File | null>(null);
-  const [escolhas, setEscolhas] = useState<Escolhas>({ aba: '', erva_id: '', origem: 'fazenda_propria' });
+  const [escolhas, setEscolhas] = useState<Escolhas>({ aba: '', erva_id: '', origem: '' });
   const [previa, setPrevia] = useState<Resultado | null>(null);
   const [erro, setErro] = useState<string | null>(null);
   const [ocupado, setOcupado] = useState(false);
@@ -60,7 +64,12 @@ export default function ImportacaoPrevisoes({ ervas, aoImportar }: { ervas: Erva
         body: formulario(doArquivo, novas),
       });
       setPrevia(resposta);
-      setEscolhas({ aba: resposta.aba, erva_id: resposta.erva_id ? String(resposta.erva_id) : '', origem: resposta.origem });
+      setEscolhas({
+        aba: resposta.aba,
+        erva_id: resposta.erva_id ? String(resposta.erva_id) : '',
+        // Sem escolha do usuário, só vale a sugestão: nada de assumir uma origem padrão
+        origem: novas.origem || resposta.origem_sugerida || '',
+      });
     } catch (err) {
       setPrevia(null);
       setErro(err instanceof Error ? err.message : String(err));
@@ -72,14 +81,17 @@ export default function ImportacaoPrevisoes({ ervas, aoImportar }: { ervas: Erva
   const escolherArquivo = (novo: File | null) => {
     setArquivo(novo);
     setPrevia(null);
-    // Arquivo novo: a aba e a erva vêm da sugestão do servidor
-    if (novo) verPrevia(novo, { origem: escolhas.origem });
+    // Arquivo novo: aba, erva e origem vêm da sugestão do servidor
+    if (novo) verPrevia(novo, {});
   };
 
   const mudar = (campo: keyof Escolhas) => (e: { target: { value: string } }) => {
     const novas = { ...escolhas, [campo]: e.target.value };
-    // Outra aba: deixa o servidor sugerir a erva dela
-    if (campo === 'aba') novas.erva_id = '';
+    // Outra aba: deixa o servidor sugerir a erva e a origem dela
+    if (campo === 'aba') {
+      novas.erva_id = '';
+      novas.origem = '';
+    }
     setEscolhas(novas);
     if (arquivo) verPrevia(arquivo, novas);
   };
@@ -91,7 +103,8 @@ export default function ImportacaoPrevisoes({ ervas, aoImportar }: { ervas: Erva
   };
 
   const mudancas = previa ? previa.criar.length + previa.alterar.length + previa.remover.length : 0;
-  const podeConfirmar = !!previa && !!arquivo && !!escolhas.erva_id && previa.erros.length === 0 && mudancas > 0;
+  const podeConfirmar =
+    !!previa && !!arquivo && !!escolhas.erva_id && !!escolhas.origem && previa.erros.length === 0 && mudancas > 0;
 
   const confirmar = async () => {
     if (!previa || !arquivo) return;
@@ -99,7 +112,7 @@ export default function ImportacaoPrevisoes({ ervas, aoImportar }: { ervas: Erva
     const ok = await feedback.confirmar({
       titulo: 'Importar previsões?',
       mensagem:
-        `${erva} · ${ROTULO_ORIGEM[escolhas.origem]} · aba "${previa.aba}".\n\n` +
+        `${erva} · ${escolhas.origem ? ROTULO_ORIGEM[escolhas.origem] : ''} · aba "${previa.aba}".\n\n` +
         `Criar ${previa.criar.length}, alterar ${previa.alterar.length} e remover ${previa.remover.length} previsão(ões).`,
       rotuloConfirmar: 'Importar',
     });
@@ -131,8 +144,11 @@ export default function ImportacaoPrevisoes({ ervas, aoImportar }: { ervas: Erva
           <FileSpreadsheet aria-hidden="true" className="size-4" />
         </span>
         <div>
-          <h3 className="text-[15px] font-semibold text-tinta">Importar planilha de programação</h3>
-          <p className="text-[13px] text-suave">Uma aba por erva, uma coluna por talhão. Você vê o que muda antes de confirmar.</p>
+          <h3 className="text-[15px] font-semibold text-tinta">Importar planilha de acompanhamento</h3>
+          <p className="text-[13px] text-suave">
+            Uma aba por erva: a coluna "In Natura kg" de cada semana vira a previsão da semana. Semanas que já começaram não mudam.
+            Você vê o que muda antes de confirmar.
+          </p>
         </div>
       </div>
 
@@ -157,15 +173,15 @@ export default function ImportacaoPrevisoes({ ervas, aoImportar }: { ervas: Erva
               {ervas.map((e) => <option key={e.id} value={e.id}>{e.nome}</option>)}
             </Select>
             <Select id="importacao-origem" label="Origem" value={escolhas.origem} onChange={mudar('origem')} disabled={ocupado}>
+              <option value="">Escolha…</option>
               {Object.entries(ROTULO_ORIGEM).map(([valor, rotulo]) => <option key={valor} value={valor}>{rotulo}</option>)}
             </Select>
           </div>
 
           <p className="rounded-lg bg-white px-3 py-2 text-sm text-suave ring-1 ring-borda">
-            {previa.erva_na_planilha && <>Na planilha: <strong>{previa.erva_na_planilha}</strong> · </>}
-            {previa.talhoes.length} talhão(ões)
-            {previa.de && previa.ate && <> · {formatarData(previa.de)} a {formatarData(previa.ate)}</>}
-            {' '}· {formatarKg(previa.total_kg)} previstos
+            {previa.coluna_kg && <>Coluna lida: <strong>{previa.coluna_kg}</strong> · </>}
+            {previa.de && previa.ate && <>semanas de {formatarSemana(previa.de)} até {formatarSemana(previa.ate)} · </>}
+            {formatarKg(previa.total_kg)} previstos na aba
           </p>
 
           {previa.erros.length > 0 && (
@@ -184,14 +200,14 @@ export default function ImportacaoPrevisoes({ ervas, aoImportar }: { ervas: Erva
             <Alerta key={aviso} tipo="aviso">{aviso}</Alerta>
           ))}
 
-          {previa.erva_id && previa.erros.length === 0 && (
+          {previa.erva_id && escolhas.origem && previa.erros.length === 0 && (
             <div className="space-y-2">
               <div className="flex flex-wrap gap-2">
                 <Etiqueta cor="verde">Criar: {previa.criar.length}</Etiqueta>
                 <Etiqueta cor="azul">Alterar: {previa.alterar.length}</Etiqueta>
                 <Etiqueta cor="vermelho">Remover: {previa.remover.length}</Etiqueta>
               </div>
-              {mudancas === 0 && <p className="text-sm text-suave">Nada muda: as previsões já estão iguais à planilha.</p>}
+              {mudancas === 0 && <p className="text-sm text-suave">Nada muda: as semanas abertas já estão iguais à planilha.</p>}
               <Lista titulo="Criar" linhas={previa.criar} kg={(l) => formatarKg(l.kg_fresco!)} />
               <Lista titulo="Alterar" linhas={previa.alterar} kg={(l) => `${formatarKg(l.kg_atual!)} → ${formatarKg(l.kg_fresco!)}`} />
               <Lista titulo="Remover" linhas={previa.remover} kg={(l) => formatarKg(l.kg_atual!)} />
