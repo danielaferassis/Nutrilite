@@ -1,5 +1,6 @@
 import { CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react';
-import { ChangeEvent, InputHTMLAttributes, useEffect, useId, useRef, useState } from 'react';
+import { ChangeEvent, InputHTMLAttributes, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 /**
  * Campo de data em DD/MM/AAAA, com calendário em português.
@@ -13,8 +14,13 @@ import { ChangeEvent, InputHTMLAttributes, useEffect, useId, useRef, useState } 
  *   quando está completa e válida; incompleta ou fora de min/max bloqueia o envio
  *   do formulário com a mensagem em português.
  * - Calendário: botão ao lado; semana de segunda a domingo; dias fora de min/max
- *   ficam desabilitados.
+ *   ficam desabilitados. Ele é desenhado no <body> (portal), com posição fixa
+ *   calculada a partir do campo: assim não é cortado por card com overflow-hidden
+ *   nem fica atrás de outros cards, e fica acima das janelas (z-40/z-50).
  */
+
+const LARGURA_CALENDARIO = 288; // w-72
+const MARGEM = 8; // distância mínima da borda da tela
 
 const MESES = [
   'janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho',
@@ -71,6 +77,8 @@ export function CampoData({
   const [visto, setVisto] = useState({ ano: Number(base.slice(0, 4)), mes: Number(base.slice(5, 7)) - 1 });
   const campo = useRef<HTMLInputElement>(null);
   const caixa = useRef<HTMLDivElement>(null);
+  const calendario = useRef<HTMLDivElement>(null);
+  const [posicao, setPosicao] = useState({ top: 0, left: 0 });
 
   // A tela mudou o valor (ex.: atalho de período, abrir para editar): mostra o novo
   useEffect(() => {
@@ -88,15 +96,41 @@ export function CampoData({
     campo.current?.setCustomValidity(mensagem);
   }, [texto, min, max]);
 
-  // Fecha o calendário ao clicar fora
+  // Fecha o calendário ao clicar fora (do campo e do calendário, que está no <body>)
   useEffect(() => {
     if (!aberto) return;
     const fora = (e: MouseEvent) => {
-      if (caixa.current && !caixa.current.contains(e.target as Node)) setAberto(false);
+      const alvo = e.target as Node;
+      if (!caixa.current?.contains(alvo) && !calendario.current?.contains(alvo)) setAberto(false);
     };
     document.addEventListener('mousedown', fora);
     return () => document.removeEventListener('mousedown', fora);
   }, [aberto]);
+
+  // Posição fixa logo abaixo do campo (ou acima, se não couber), acompanhando rolagem e redimensionamento
+  useLayoutEffect(() => {
+    if (!aberto) return;
+    const posicionar = () => {
+      const caixaCampo = campo.current?.getBoundingClientRect();
+      if (!caixaCampo) return;
+      // Altura real do calendário (5 ou 6 semanas); o portal já está no DOM aqui
+      const altura = calendario.current?.offsetHeight ?? 340;
+      const abaixo = caixaCampo.bottom + 4;
+      const acima = caixaCampo.top - 4 - altura;
+      let top = abaixo + altura <= window.innerHeight - MARGEM ? abaixo : acima >= MARGEM ? acima : abaixo;
+      // Tela baixa demais para os dois lados: fica inteiro dentro da tela (mesmo cobrindo o campo)
+      top = Math.max(MARGEM, Math.min(top, window.innerHeight - altura - MARGEM));
+      const left = Math.max(MARGEM, Math.min(caixaCampo.left, window.innerWidth - LARGURA_CALENDARIO - MARGEM));
+      setPosicao({ top, left });
+    };
+    posicionar();
+    window.addEventListener('scroll', posicionar, true); // true: também a rolagem de janelas e tabelas
+    window.addEventListener('resize', posicionar);
+    return () => {
+      window.removeEventListener('scroll', posicionar, true);
+      window.removeEventListener('resize', posicionar);
+    };
+  }, [aberto, visto]);
 
   // A tela recebe o ISO como se viesse do input nativo (só `target.value` é usado)
   const enviar = (iso: string) => onChange?.({ target: { value: iso } } as ChangeEvent<HTMLInputElement>);
@@ -184,18 +218,22 @@ export function CampoData({
         </button>
       </div>
 
-      {aberto && (
+      {aberto && createPortal(
         <div
+          ref={calendario}
           role="dialog"
           aria-label="Calendário"
-          className="absolute left-0 top-full z-30 mt-1 w-72 rounded-xl border border-borda bg-white p-3 shadow-lg"
+          onKeyDown={(e) => e.key === 'Escape' && setAberto(false)}
+          style={{ top: posicao.top, left: posicao.left }}
+          className="fixed z-[60] w-72 rounded-xl border border-borda bg-white p-3 shadow-lg"
         >
           <div className="mb-2 flex items-center justify-between">
             <button type="button" onClick={() => mudarMes(-1)} aria-label="Mês anterior" className="rounded-md p-1 text-suave hover:bg-fundo hover:text-tinta">
               <ChevronLeft aria-hidden="true" className="size-4" />
             </button>
-            <span className="text-sm font-semibold capitalize text-tinta">
-              {MESES[visto.mes]} de {visto.ano}
+            {/* "Novembro de 2026": só a primeira letra maiúscula (capitalize faria "De") */}
+            <span className="text-sm font-semibold text-tinta">
+              {MESES[visto.mes][0].toUpperCase() + MESES[visto.mes].slice(1)} de {visto.ano}
             </span>
             <button type="button" onClick={() => mudarMes(1)} aria-label="Próximo mês" className="rounded-md p-1 text-suave hover:bg-fundo hover:text-tinta">
               <ChevronRight aria-hidden="true" className="size-4" />
@@ -246,7 +284,8 @@ export function CampoData({
               </button>
             )}
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {error ? (

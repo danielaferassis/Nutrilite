@@ -68,7 +68,7 @@ describe('CampoData (Input type="date")', () => {
     render(<Campo inicial="2026-12-10" min="2026-12-07" />);
 
     await usuario.click(screen.getByRole('button', { name: 'Abrir calendário de Prazo' }));
-    expect(screen.getByText('dezembro de 2026')).toBeInTheDocument();
+    expect(screen.getByText('Dezembro de 2026')).toBeInTheDocument();
     expect(screen.getAllByText(/^(Seg|Ter|Qua|Qui|Sex|Sáb|Dom)$/).map((d) => d.textContent)).toEqual([
       'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom',
     ]);
@@ -77,7 +77,26 @@ describe('CampoData (Input type="date")', () => {
     await usuario.click(screen.getByRole('button', { name: '15/12/2026' }));
     expect(screen.getByLabelText('Prazo')).toHaveValue('15/12/2026');
     expect(screen.getByTestId('iso')).toHaveTextContent('2026-12-15');
-    expect(screen.queryByText('dezembro de 2026')).not.toBeInTheDocument();
+    expect(screen.queryByText('Dezembro de 2026')).not.toBeInTheDocument();
+  });
+
+  it('calendário fica no <body>: card com overflow-hidden não o corta nem o esconde', async () => {
+    const usuario = userEvent.setup();
+    render(
+      <div data-testid="card" className="relative overflow-hidden">
+        <Campo inicial="2026-12-10" />
+      </div>
+    );
+
+    await usuario.click(screen.getByRole('button', { name: 'Abrir calendário de Prazo' }));
+    const calendario = screen.getByRole('dialog', { name: 'Calendário' });
+    expect(calendario.parentElement).toBe(document.body);
+    expect(screen.getByTestId('card')).not.toContainElement(calendario);
+    expect(calendario).toHaveClass('fixed', 'z-[60]');
+
+    // Clicar num dia (fora do card, no <body>) escolhe; não conta como clique fora
+    await usuario.click(screen.getByRole('button', { name: '11/12/2026' }));
+    expect(screen.getByLabelText('Prazo')).toHaveValue('11/12/2026');
   });
 
   it('valor trocado pela tela (ex.: atalho de período) aparece no campo', async () => {
