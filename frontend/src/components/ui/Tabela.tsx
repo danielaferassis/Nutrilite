@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowUp, ChevronsUpDown, Filter, FilterX, Inbox } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, ChevronsUpDown, Filter, FilterX, Inbox } from 'lucide-react';
 import { ReactNode, useMemo, useState } from 'react';
 
 import { SkeletonTabela } from './Skeleton';
@@ -29,7 +29,14 @@ interface TabelaProps<T> {
   classeLinha?: (linha: T) => string;
   /** Nome da tabela para leitores de tela (e para achá-la nos testes). */
   rotulo?: string;
+  /**
+   * Liga a paginação com este tamanho de página inicial (o usuário pode trocar).
+   * Filtro e ordenação valem para todas as linhas; só a exibição é paginada.
+   */
+  porPagina?: number;
 }
+
+const TAMANHOS_PAGINA = [10, 25, 50, 100];
 
 type Ordem = { coluna: number; sentido: 'asc' | 'desc' } | null;
 
@@ -56,10 +63,19 @@ export function Tabela<T>({
   filtravel,
   classeLinha,
   rotulo,
+  porPagina,
 }: TabelaProps<T>) {
   const [ordem, setOrdem] = useState<Ordem>(null);
-  const [filtros, setFiltros] = useState<Record<number, string>>({});
+  const [filtros, setFiltrosEstado] = useState<Record<number, string>>({});
   const [mostrarFiltros, setMostrarFiltros] = useState(false);
+  const [pagina, setPagina] = useState(0);
+  const [tamanho, setTamanho] = useState(porPagina ?? 0);
+
+  // Filtro novo: volta para a 1ª página (a atual pode nem existir mais)
+  const setFiltros = (novos: Record<number, string>) => {
+    setFiltrosEstado(novos);
+    setPagina(0);
+  };
 
   const podeFiltrar = filtravel ?? colunas.some((c) => c.texto);
   const ativos = Object.values(filtros).filter((v) => v !== '').length;
@@ -91,13 +107,21 @@ export function Tabela<T>({
     return resultado;
   }, [linhas, colunas, filtros, ordem]);
 
+  const paginada = !!porPagina && tamanho > 0;
+  const totalPaginas = paginada ? Math.max(1, Math.ceil(visiveis.length / tamanho)) : 1;
+  // Recarregar (ex.: excluir a última linha da última página) mantém a página, dentro do limite
+  const atual = Math.min(pagina, totalPaginas - 1);
+  const daPagina = paginada ? visiveis.slice(atual * tamanho, (atual + 1) * tamanho) : visiveis;
+
   // Recarregar com dados já na tela não pisca: o esqueleto é só para a primeira carga
   if (carregando && linhas.length === 0) return <SkeletonTabela />;
 
-  const alternarOrdem = (i: number) =>
+  const alternarOrdem = (i: number) => {
     setOrdem((o) =>
       o?.coluna !== i ? { coluna: i, sentido: 'asc' } : o.sentido === 'asc' ? { coluna: i, sentido: 'desc' } : null
     );
+    setPagina(0);
+  };
 
   return (
     <div>
@@ -207,7 +231,7 @@ export function Tabela<T>({
             )}
           </thead>
           <tbody>
-            {visiveis.map((linha) => (
+            {daPagina.map((linha) => (
               <tr key={chave(linha)} className={`group/linha transition-colors hover:bg-verde-50 ${classeLinha?.(linha) ?? ''}`}>
                 {colunas.map((c, i) => (
                   <td
@@ -229,6 +253,52 @@ export function Tabela<T>({
           </tbody>
         </table>
       </div>
+      {paginada && visiveis.length > 0 && (
+        <nav
+          aria-label="Paginação"
+          className="mt-3 flex flex-col-reverse items-center justify-between gap-3 border-t border-borda pt-3 text-xs text-suave sm:flex-row"
+        >
+          <label className="flex items-center gap-2">
+            Linhas por página
+            <select
+              value={tamanho}
+              onChange={(e) => {
+                setTamanho(Number(e.target.value));
+                setPagina(0);
+              }}
+              className="rounded-md border border-borda bg-white px-2 py-1 text-xs text-tinta focus:border-verde-700 focus:outline-none focus:ring-2 focus:ring-lima-500/50"
+            >
+              {[...new Set([...TAMANHOS_PAGINA, porPagina!])].sort((a, b) => a - b).map((n) => (
+                <option key={n} value={n}>{n}</option>
+              ))}
+            </select>
+          </label>
+          <div className="flex items-center gap-2">
+            <span aria-live="polite">
+              {atual * tamanho + 1}–{Math.min((atual + 1) * tamanho, visiveis.length)} de {visiveis.length} · página {atual + 1} de{' '}
+              {totalPaginas}
+            </span>
+            <button
+              type="button"
+              aria-label="Página anterior"
+              disabled={atual === 0}
+              onClick={() => setPagina(atual - 1)}
+              className="rounded-md border border-borda bg-white p-1 text-tinta transition-colors hover:bg-verde-50 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <ChevronLeft aria-hidden="true" className="size-4" />
+            </button>
+            <button
+              type="button"
+              aria-label="Próxima página"
+              disabled={atual >= totalPaginas - 1}
+              onClick={() => setPagina(atual + 1)}
+              className="rounded-md border border-borda bg-white p-1 text-tinta transition-colors hover:bg-verde-50 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <ChevronRight aria-hidden="true" className="size-4" />
+            </button>
+          </div>
+        </nav>
+      )}
       {/* Fora da área que rola de lado: no celular a mensagem fica visível e centrada */}
       {visiveis.length === 0 && (
         <div className="px-4 py-10 text-center text-sm text-suave">

@@ -226,6 +226,7 @@ export default function EntradaPrevisoes() {
           chave={(p) => p.id}
           carregando={previsoes.carregando}
           vazio="Nenhuma previsão cadastrada."
+          porPagina={25}
           acoes={acoes}
           colunas={[
             { titulo: 'ID', valor: (p) => <span className="font-medium text-suave">#{p.id}</span>, texto: (p) => `#${p.id}`, ordenar: (p) => p.id },
