@@ -16,7 +16,7 @@ from app.importacao.parsers.infinity import importar_infinity
 from app.models import ApontamentoSecagem, Base, Importacao, Secador
 
 CABECALHO = [
-    "Processo", "Turno", "Data", "Hora", "Funcionário", "Produto", "Produto (Lote)",
+    "Processo", "Turno", "Data", "Hora", "Funcionário", "Produto (Descrição)", "Produto (Lote)",
     "Batch-SB", "Quantidade", "Temperatura", "Hora Inicial", "Hora Final", "Duração", "Observações",
 ]
 PROCESSO = "SEC-01-Secador Teste"
@@ -25,7 +25,7 @@ PROCESSO = "SEC-01-Secador Teste"
 def linha(**campos) -> list:
     padrao = {
         "Processo": PROCESSO, "Turno": "Turno A", "Data": "01/12/2026", "Hora": "10:00:00",
-        "Funcionário": "Operador A", "Produto": "Erva sintética A", "Produto (Lote)": "LOTE-1",
+        "Funcionário": "Operador A", "Produto (Descrição)": "Erva sintética A Desidratada", "Produto (Lote)": "LOTE-1",
         "Batch-SB": "1", "Quantidade": "50", "Temperatura": "60", "Hora Inicial": "07:00",
         "Hora Final": "09:30", "Duração": "150", "Observações": "",
     }
@@ -98,7 +98,7 @@ def test_csv_com_ponto_e_virgula_e_numeros_brasileiros(banco, tmp_path):
 
 def test_xlsx_com_titulo_antes_do_cabecalho_e_celulas_nativas(banco, tmp_path):
     ctx = importar(banco, tmp_path, [
-        linha(Data=datetime(2026, 12, 2), Quantidade=45, **{"Hora Inicial": "22:00", "Hora Final": "01:00", "Duração": None}),
+        linha(Data=datetime(2026, 12, 2), Hora="22:10:00", Quantidade=45, **{"Hora Inicial": "22:00", "Hora Final": "01:00", "Duração": None}),
     ], formato="xlsx", antes=[["Relatório de apontamentos"], []])
 
     assert ctx.total_erros == 0
@@ -123,8 +123,8 @@ def test_cabecalho_do_formulario_de_secagem_com_nomes_longos(banco, tmp_path):
         "Assinatura Responsável Envase", "Comentário",
     ]
     valores = [
-        PROCESSO, "Turno B", datetime(2026, 12, 2), "23:50:00", "Operador A", "Erva sintética A",
-        "Erva sintética desidratada", "LOTE-9", "C", 80, 65.5, "21:00", "23:30", 150,
+        PROCESSO, "Turno B", datetime(2026, 12, 2), "23:50:00", "Operador A", "SKU-0001",
+        "Erva sintética A Desidratada em Processo", "LOTE-9", "C", 80, 65.5, "21:00", "23:30", 150,
         "23:35", "23:50", 15, 16, 5, 4.2, "Conforme", "Operador A", "obs fictícia",
     ]
     ctx = importar(banco, tmp_path, [valores], formato="xlsx", cabecalho=cabecalho)
@@ -155,7 +155,7 @@ def test_erros_por_linha_nao_gravam_nada(banco, tmp_path):
     ctx = importar(banco, tmp_path, [
         linha(),
         linha(Processo="SEC-99-Desconhecido"),
-        linha(Produto="Erva que não existe"),
+        linha(**{"Produto (Descrição)": "Erva que não existe"}),
         linha(Quantidade=""),
         linha(Data="31/02/2026"),
         linha(Quantidade="-5"),
@@ -163,12 +163,117 @@ def test_erros_por_linha_nao_gravam_nada(banco, tmp_path):
 
     assert [(e.linha, e.coluna, e.mensagem.split(":")[0]) for e in ctx.erros] == [
         (3, "Processo", "Processo 'SEC-99-Desconhecido' não está ligado a nenhum secador"),
-        (4, "Produto", "Produto 'Erva que não existe' não é uma erva cadastrada"),
+        (4, "Produto (Descrição)", "Produto 'Erva que não existe' não começa pelo nome de uma erva cadastrada"),
         (5, "Quantidade", "Campo obrigatório vazio"),
         (6, "Data", "Data inválida"),
         (7, None, "Quantidade e duração não podem ser negativas"),
     ]
     assert apontamentos(banco) == []
+
+
+@pytest.mark.parametrize(
+    ("descricao", "erva_id"),
+    [
+        ("Erva sintética A Desidratada", 1),
+        ("ERVA SINTETICA B desidratada em processo", 2),  # sem acento, caixa misturada
+        ("Erva sintética A", 1),  # só o nome
+        ("ERVA-B Desidratada", 2),  # pelo código
+    ],
+)
+def test_erva_vem_da_descricao_do_produto(banco, tmp_path, descricao, erva_id):
+    ctx = importar(banco, tmp_path, [linha(**{"Produto (Descrição)": descricao})])
+
+    assert ctx.total_erros == 0
+    assert [a.erva_id for a in apontamentos(banco)] == [erva_id]
+
+
+@pytest.mark.parametrize(
+    "descricao",
+    [
+        "Erva sintética Desidratada",  # 'Erva sintética' sozinha não é nenhuma das duas
+        "Erva sintética AB Desidratada",  # palavra inteira: 'A' não casa com 'AB'
+        "Desidratado de Erva sintética A",  # o nome tem de abrir a descrição
+    ],
+)
+def test_descricao_sem_erva_e_erro_da_linha(banco, tmp_path, descricao):
+    ctx = importar(banco, tmp_path, [linha(**{"Produto (Descrição)": descricao})])
+
+    assert [(e.linha, e.coluna) for e in ctx.erros] == [(2, "Produto (Descrição)")]
+
+
+def test_nome_mais_longo_vence_e_hifen_vale_espaco(banco, tmp_path):
+    from app.models import Erva
+
+    banco.add(Erva(id=10, codigo="ERVA-A-PRETA", nome="Erva sintética A-preta"))
+    banco.flush()
+    ctx = importar(banco, tmp_path, [
+        linha(**{"Produto (Descrição)": "Erva Sintética A Preta Desidratada"}),
+        linha(**{"Produto (Descrição)": "Erva sintética A Desidratada", "Hora Inicial": "10:00", "Hora Final": "12:00"}),
+    ])
+
+    assert ctx.total_erros == 0
+    assert [a.erva_id for a in apontamentos(banco)] == [10, 1]
+
+
+def test_sem_coluna_descricao_o_arquivo_e_recusado(banco, tmp_path):
+    cabecalho = [("Produto" if c == "Produto (Descrição)" else c) for c in CABECALHO]
+    with pytest.raises(ErroImportacao, match=r"Faltam colunas no arquivo do Infinity: Produto \(Descrição\)$"):
+        importar(banco, tmp_path, [linha()], cabecalho=cabecalho)
+
+
+def test_registro_depois_da_meia_noite_a_carga_comecou_na_vespera(banco, tmp_path):
+    ctx = importar(banco, tmp_path, [
+        # Formulário de 02/12 às 00:49 para a carga das 21:00–23:30: era de 01/12
+        linha(Data="02/12/2026", Hora="00:49:39", **{"Hora Inicial": "21:00", "Hora Final": "23:30", "Duração": ""}),
+        # Começou às 23:10 de 01/12 e terminou às 01:40 de 02/12; registro às 00:01
+        linha(Data="02/12/2026", Hora="00:01:24", **{"Hora Inicial": "23:10", "Hora Final": "01:40", "Duração": ""}),
+    ])
+
+    assert ctx.total_erros == 0
+    primeira, segunda = apontamentos(banco)
+    assert (primeira.data, primeira.inicio, primeira.fim) == (
+        date(2026, 12, 1), datetime(2026, 12, 1, 21), datetime(2026, 12, 1, 23, 30),
+    )
+    assert (segunda.data, segunda.inicio, segunda.fim) == (
+        date(2026, 12, 1), datetime(2026, 12, 1, 23, 10), datetime(2026, 12, 2, 1, 40),
+    )
+    assert (primeira.duracao_min, segunda.duracao_min) == (Decimal(150), Decimal(150))
+
+
+@pytest.mark.parametrize(
+    ("hora", "inicio"),
+    [
+        ("07:40:00", "07:00"),  # registro depois do início, no mesmo dia
+        ("00:13:13", "00:00"),  # carga da meia-noite registrada logo depois
+        ("06:30:00", "07:00"),  # preenchido um pouco antes de começar (até 1 h de folga)
+        ("06:00:00", "07:00"),  # exatamente 1 h antes ainda é o mesmo dia
+        ("", "21:00"),  # sem a hora do registro: vale a Data
+    ],
+)
+def test_inicio_fica_no_dia_da_data(banco, tmp_path, hora, inicio):
+    ctx = importar(banco, tmp_path, [linha(Hora=hora, **{"Hora Inicial": inicio, "Hora Final": "23:59"})])
+
+    assert ctx.total_erros == 0
+    (apontamento,) = apontamentos(banco)
+    assert apontamento.data == date(2026, 12, 1)
+    assert apontamento.inicio.date() == date(2026, 12, 1)
+
+
+def test_arquivo_sem_coluna_hora_usa_a_data(banco, tmp_path):
+    cabecalho = [c for c in CABECALHO if c != "Hora"]
+    valores = [v for c, v in zip(CABECALHO, linha(**{"Hora Inicial": "21:00", "Hora Final": "23:30"})) if c != "Hora"]
+    ctx = importar(banco, tmp_path, [valores], cabecalho=cabecalho)
+
+    assert ctx.total_erros == 0
+    assert [a.inicio for a in apontamentos(banco)] == [datetime(2026, 12, 1, 21)]
+
+
+def test_comentario_nao_tira_a_linha(banco, tmp_path):
+    """A fazenda limpa o export antes de importar: o comentário é só observação."""
+    ctx = importar(banco, tmp_path, [linha(**{"Observações": "Desconsiderar essa informação."})])
+
+    assert (ctx.total_erros, ctx.linhas_ignoradas) == (0, 0)
+    assert [a.observacao for a in apontamentos(banco)] == ["Desconsiderar essa informação."]
 
 
 def test_operador_nao_e_guardado(banco, tmp_path):
@@ -183,7 +288,7 @@ def test_operador_nao_e_guardado(banco, tmp_path):
     ("cabecalho", "mensagem"),
     [
         (["Data", "Produto"], "Não encontrei o cabeçalho"),
-        (["Processo", "Data", "Produto"], "Faltam colunas no arquivo do Infinity: Quantidade, Hora Inicial, Hora Final"),
+        (["Processo", "Data", "Produto (Descrição)"], "Faltam colunas no arquivo do Infinity: Quantidade, Hora Inicial, Hora Final"),
     ],
 )
 def test_layout_desconhecido(banco, tmp_path, cabecalho, mensagem):
@@ -221,7 +326,9 @@ def test_secador_com_codigo_infinity_repetido_responde_409(cliente, banco):
         ({"Duração": "1e7"}, "Duração", "Duração grande demais"),
         ({"Temperatura": "12345"}, "Temperatura", "Temperatura grande demais"),
         ({"Hora Inicial": "25:00"}, "Hora Inicial", "Hora inválida"),
-        ({"Data": "31/12/9999", "Hora Inicial": "23:00", "Hora Final": "01:00"}, "Data", "Data inválida"),
+        ({"Data": "31/12/9999", "Hora": "23:30", "Hora Inicial": "23:00", "Hora Final": "01:00"}, "Data", "Data inválida"),
+        ({"Data": "01/01/0001", "Hora": "00:30", "Hora Inicial": "23:00", "Hora Final": "01:00"}, "Data", "Data inválida"),
+        ({"Hora": "99:00"}, "Hora", "Hora inválida"),
     ],
 )
 def test_valor_fora_da_coluna_vira_erro_da_linha_com_a_coluna(banco, tmp_path, campos, coluna, mensagem):

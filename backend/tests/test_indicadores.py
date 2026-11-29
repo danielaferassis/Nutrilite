@@ -28,11 +28,12 @@ def banco(cadastro):
     return cadastro
 
 
-def carga(db, *, kg, minutos, inicio=7, dia=DIA, erva_id=1, secador_id=1):
-    comeco = datetime(dia.year, dia.month, dia.day, inicio)
+def carga(db, *, kg, minutos, inicio=7, dia=DIA, erva_id=1, secador_id=1, duracao=None):
+    """`minutos` = do início ao fim no relógio; `duracao` = a apontada (padrão: igual)."""
+    comeco = datetime(dia.year, dia.month, dia.day) + timedelta(hours=inicio)
     db.add(ApontamentoSecagem(
         importacao_id=1, secador_id=secador_id, erva_id=erva_id, data=dia, inicio=comeco,
-        fim=comeco + timedelta(minutes=minutos), duracao_min=Decimal(minutos),
+        fim=comeco + timedelta(minutes=minutos), duracao_min=Decimal(duracao if duracao is not None else minutos),
         quantidade_kg=Decimal(kg), linha=2,
     ))
     db.commit()
@@ -224,3 +225,65 @@ def test_sem_apontamentos_disponibilidade_fica_sem_dado_e_nao_zero(cliente, banc
     assert corpo["secadores"][0]["disponibilidade_pct"] is None
     assert corpo["total"]["disponibilidade_pct"] is None
     assert any(a.startswith("Nenhum apontamento do Infinity no período") for a in corpo["avisos"])
+
+
+# --- Carga que passa da meia-noite (F7) ---
+
+DIA_SEGUINTE = DIA + timedelta(days=1)
+
+
+def por_dia(corpo) -> dict[str, tuple[float, int]]:
+    return {d["dia"]: (d["horas_apontadas"], d["cargas"]) for d in corpo["dias"]}
+
+
+def test_carga_da_meia_noite_divide_as_horas_entre_os_dias(cliente, banco):
+    # 23:10–01:40 (2h30): 50 min no dia 1, 1h40 no dia 2; a carga conta no dia do início
+    carga(banco, kg=250, minutos=150, inicio=23 + 10 / 60)
+
+    corpo = consultar(cliente, de=DIA, ate=DIA_SEGUINTE).json()
+
+    assert por_dia(corpo) == {"2026-12-01": (0.83, 1), "2026-12-02": (1.67, 0)}
+    (secador,) = corpo["secadores"]
+    assert (secador["horas_apontadas"], secador["cargas"]) == (2.5, 1)
+    assert secador["performance_pct"] == 100.0  # 250 kg a 100 kg/h = 2h30, igual ao real
+    dia_2 = corpo["dias"][1]
+    assert (dia_2["performance_pct"], dia_2["disponibilidade_pct"]) == (None, 6.9)  # 1,67 h de 24 h
+
+
+def test_periodo_que_comeca_depois_da_meia_noite_pega_so_o_resto_da_carga(cliente, banco):
+    carga(banco, kg=250, minutos=150, inicio=23 + 10 / 60)
+
+    corpo = consultar(cliente, de=DIA_SEGUINTE, ate=DIA_SEGUINTE).json()
+
+    assert por_dia(corpo) == {"2026-12-02": (1.67, 0)}
+    assert corpo["total"]["disponibilidade_pct"] == 6.9
+    assert not any(a.startswith("Nenhum apontamento") for a in corpo["avisos"])
+
+
+def test_periodo_que_termina_na_meia_noite_pega_so_o_comeco(cliente, banco):
+    carga(banco, kg=250, minutos=150, inicio=23 + 10 / 60)
+
+    corpo = consultar(cliente, de=DIA, ate=DIA).json()
+
+    assert por_dia(corpo) == {"2026-12-01": (0.83, 1)}
+    # A performance é da carga inteira (2h30 padrão em 2h30 reais)
+    assert corpo["total"]["performance_pct"] == 100.0
+
+
+def test_carga_da_vespera_que_nao_passa_da_meia_noite_nao_entra(cliente, banco):
+    carga(banco, kg=200, minutos=120, inicio=20, dia=DIA - timedelta(days=1))
+
+    corpo = consultar(cliente).json()
+
+    assert corpo["dias"] == []
+    assert corpo["total"]["disponibilidade_pct"] is None
+    assert any(a.startswith("Nenhum apontamento") for a in corpo["avisos"])
+
+
+def test_divisao_e_proporcional_a_duracao_apontada(cliente, banco):
+    # Relógio 23:00–01:00, mas o Infinity apontou 60 min: 30 min em cada dia
+    carga(banco, kg=100, minutos=120, inicio=23, duracao=60)
+
+    corpo = consultar(cliente, de=DIA, ate=DIA_SEGUINTE).json()
+
+    assert por_dia(corpo) == {"2026-12-01": (0.5, 1), "2026-12-02": (0.5, 0)}

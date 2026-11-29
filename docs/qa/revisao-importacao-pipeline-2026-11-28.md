@@ -52,7 +52,11 @@ Decisões do Tales, a partir da conversa com o cliente:
 | F3 (manual + importada em dobro) | **Mitigado**: a prévia avisa quando há previsões da tela nas mesmas semanas. |
 | F4 (importação apaga previsões de outros) | **Resolvido**: a sincronização só mexe nas previsões que vieram da planilha (`importada`). |
 | F5 e F6 (aprovação) | **Em aberto** (P8). |
-| F7 e I1–I5 (Infinity) | **Adiados.** |
+| I1 (produto → erva) | **Corrigido:** a erva vem de "Produto (Descrição)" (obrigatória). O SKU não é lido. |
+| I3 ("Desconsiderar") | **Fora do sistema:** o comentário não é lido como instrução. A fazenda limpa o export antes de importar. |
+| I2 (dia da carga) | **Corrigido:** início mais de 1 h depois da "Hora" do registro = começou na véspera. |
+| F7 (carga dividida entre dois dias) | **Corrigido:** as horas apontadas são divididas entre os dias pelo relógio. Contagem, kg, performance e aderência ficam no dia do início. |
+| I4 e I5 | **Adiados.** |
 | F8 e F9 | **Corrigidos.** |
 
 Migration `f3a8c1d6e940` (`data_chegada` → `semana`, `importada` e `previsao_ajuste`). Ela foi testada em MySQL 8.4 com upgrade, downgrade e upgrade de novo.

@@ -217,14 +217,15 @@ Para o período: linha do tempo dos planos aprovados e substituídos, `vigencia`
 
 ## Apontamentos do Infinity (`/api/importacoes`, tipo `infinity_csv`)
 
-O export do Infinity (CSV ou .xlsx) traz uma linha por **carga** de secador: Processo, Turno, Data, Produto, Produto (Lote), Batch-SB, Quantidade, Temperatura, Hora Inicial, Hora Final, Duração, Observações. A importação passa pela fila do worker (tudo ou nada) e grava em `apontamento_secagem`, base dos indicadores de OEE e da aderência ao plano.
+O export do Infinity (CSV ou .xlsx) traz uma linha por **carga** de secador: Processo, Turno, Data, Produto (SKU), Produto (Descrição), Produto (Lote), Batch-SB, Quantidade, Temperatura, Hora Inicial, Hora Final, Duração, Observações. A importação passa pela fila do worker (tudo ou nada) e grava em `apontamento_secagem`, base dos indicadores de OEE e da aderência ao plano.
 
 - **Colunas:** os nomes aceitos estão em `COLUNAS`, em `app/importacao/parsers/infinity.py`. Se o export mudar, o ajuste é só ali. O export real do formulário de secagem (ii9A18) usa nomes longos ("Quantidade Alimentada", "Hora Início do Processo", "Hora Final do Processo", "Duração Processo Secador mn", "Temperatura Secador ºC", "Comentário"), já aceitos. "Quantidade Envasada" (seco) não é lida.
 - **Processo → secador:** pelo campo `codigo_infinity` do cadastro do secador (Matriz de Capacidade → editar secador). Sem vínculo, a linha dá erro: nada é deduzido pelo nome.
-- **Produto → erva:** pelo nome ou código cadastrado.
-- **Horário:** início e fim = Data + Hora Inicial/Final; fim antes do início = carga que passou da meia-noite. Sem Duração, ela é calculada pelo horário.
+- **Produto → erva:** pela coluna **"Produto (Descrição)"** (obrigatória; sem ela o arquivo é recusado). A descrição tem de **começar** pelo nome ou código da erva cadastrada, palavra inteira, sem acento/caixa e com hífen valendo espaço: "Agrião Desidratado em Processo" → Agrião. Se dois cadastros casarem, vale o nome mais longo. O SKU ("Produto") não é lido: o foco é OEE por erva, não por código de produto.
+- **Horário:** "Data" e "Hora" são o momento em que o formulário foi preenchido, depois do início da carga. Início = Data + Hora Inicial; se ele fica **mais de 1 h depois** da Hora (`TOLERANCIA_REGISTRO`), o formulário foi preenchido depois da meia-noite e a carga começou na **véspera** (Data 20/10, Hora 00:49, início 21:00 → 19/10 às 21:00). A folga de 1 h cobre quem preenche um pouco antes de iniciar. Sem "Hora", vale a Data. O dia da carga (`data`) é o do início. Fim = mesmo dia + Hora Final; fim antes do início = passou da meia-noite. Sem Duração, ela é calculada pelo horário.
+- **Comentário:** guardado como observação, sem efeito. O que não deve entrar a fazenda tira do export antes de importar.
 - **Duplicidade:** o mesmo secador começando uma carga no mesmo horário, repetida no arquivo ou já importada. A linha é **ignorada** (não é erro) e contada em `importacao.linhas_ignoradas`.
-- **Dado pessoal:** "Funcionário" não é lido nem gravado (não entra nos indicadores).
+- **Dado pessoal:** "Funcionário" não é lido nem gravado (não entra nos indicadores). "Hora" é lida só para achar o dia do início, não é gravada.
 - **A confirmar com a fazenda:** unidade da Quantidade (assumido: kg de erva fresca da carga) e se existe registro de refugo (sem ele, a qualidade do OEE fica "não informada").
 
 ## Indicadores da secagem (`GET /api/indicadores/secagem?de=&ate=`)
@@ -233,7 +234,7 @@ OEE e aderência ao plano por secador, por dia e da fábrica, com os apontamento
 
 | Indicador | Cálculo |
 | --- | --- |
-| Disponibilidade | horas apontadas ÷ horas disponíveis (24 h por dia sem bloqueio e dentro dos dias de operação do plano que vale no dia; sem plano, o dia conta) |
+| Disponibilidade | horas apontadas ÷ horas disponíveis (24 h por dia sem bloqueio e dentro dos dias de operação do plano que vale no dia; sem plano, o dia conta). Carga que passa da meia-noite tem as horas divididas entre os dias pelo relógio (23:10–01:40 → 50 min + 1h40); contagem, kg, performance e aderência ficam no dia do início |
 | Performance | tempo padrão ÷ tempo real das cargas. Padrão: `horas_por_carga` (por carga) ou kg ÷ `kg_fresco_por_hora` (contínuo). Carga sem esse parâmetro fica de fora e é contada em `cargas_sem_padrao` |
 | Qualidade | `None` ("não informada"): o Infinity não traz refugo |
 | OEE | `None` sem qualidade; `oee_sem_qualidade_pct` = disponibilidade × performance |

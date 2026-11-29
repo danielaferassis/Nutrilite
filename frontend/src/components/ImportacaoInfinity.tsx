@@ -129,6 +129,7 @@ export default function ImportacaoInfinity() {
         ajuda={[
           'Exporte os apontamentos de secagem do Infinity (.csv ou .xlsx) e arraste o arquivo para a área de importação.',
           'Cada secador precisa ter o código do Infinity no cadastro (Matriz de Capacidade, editar secador).',
+          'Antes de exportar, tire do Infinity as cargas que não devem contar: o comentário da linha não é lido como instrução.',
           'Linhas repetidas são ignoradas, e se houver erro em alguma linha nada do arquivo é gravado: abra "Ver erros", corrija e envie de novo.',
           'Os indicadores no topo (OEE e aderência ao plano) usam os apontamentos importados no período escolhido.',
         ]}

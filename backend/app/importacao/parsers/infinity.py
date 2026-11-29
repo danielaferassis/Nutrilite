@@ -7,11 +7,19 @@ produto, lote, quantidade, horário de início e fim e duração. Vira uma linha
 - Os nomes de coluna aceitos estão todos em COLUNAS: se o export mudar, é só ali.
 - "Processo" é ligado ao secador pelo campo `codigo_infinity` do cadastro; sem
   esse vínculo a linha dá erro (nada é deduzido pelo nome).
-- "Produto" é ligado à erva pelo nome ou código cadastrado.
+- A erva vem de "Produto (Descrição)" ("Agrião Desidratado em Processo",
+  "Camomila Desidratada"…): a descrição começa pelo nome (ou código) da erva
+  cadastrada. O foco é OEE por erva, então o SKU ("Produto") não é lido.
+- "Data" é o dia em que o formulário foi preenchido, e "Hora" a hora do
+  preenchimento, que vem depois do início da carga. Se o início fica mais de
+  TOLERANCIA_REGISTRO depois da "Hora", a carga começou na véspera (ex.: Data
+  20/10, Hora 00:49, início 21:00 → começou em 19/10 às 21:00). Sem "Hora", vale
+  a Data.
+- O comentário é só observação: a fazenda limpa antes de exportar o que não
+  deve entrar.
 - Duplicidade: o mesmo secador começando uma carga no mesmo horário, repetido
   no arquivo ou já importado antes. A linha repetida é ignorada (não é erro).
-- "Funcionário" e "Hora" não são lidos: não entram nos indicadores, e o nome do
-  operador é dado pessoal.
+- "Funcionário" não é lido: o nome do operador é dado pessoal.
 """
 
 import csv
@@ -35,7 +43,8 @@ COLUNAS = {
     "processo": ("Processo",),
     "turno": ("Turno",),
     "data": ("Data",),
-    "produto": ("Produto",),
+    "hora_registro": ("Hora",),
+    "produto": ("Produto (Descrição)",),
     "lote": ("Produto (Lote)", "Lote"),
     "batch": ("Batch-SB", "Batch"),
     "quantidade": ("Quantidade", "Quantidade Alimentada"),
@@ -47,6 +56,10 @@ COLUNAS = {
 }
 OBRIGATORIAS = ("processo", "data", "produto", "quantidade", "hora_inicial", "hora_final")
 ROTULO = {campo: nomes[0] for campo, nomes in COLUNAS.items()}
+
+# Folga para quem preenche o formulário um pouco antes de iniciar a carga: só um
+# início mais de 1 h depois do preenchimento é lido como "começou na véspera"
+TOLERANCIA_REGISTRO = timedelta(hours=1)
 
 # Até onde procurar o cabeçalho numa planilha (pode haver título antes)
 LINHAS_CABECALHO = 20
@@ -168,6 +181,29 @@ def _na_faixa(numero: Decimal, campo: str) -> Decimal:
     return arredondado
 
 
+def _palavras(texto: object) -> str:
+    """Normalizado e com hífen virando espaço: 'Picão-preto ' → 'picao preto'."""
+    return " ".join(normalizar(texto).replace("-", " ").split())
+
+
+def _erva_da_descricao(descricao: str, ervas: dict[str, Erva]) -> Erva | None:
+    """Erva cujo nome (ou código) abre a descrição, palavra inteira; o mais longo vence.
+
+    'Agrião Desidratado em Processo' → Agrião. Se dois cadastros empatarem no
+    nome mais longo, não escolhe (None vira erro da linha).
+    """
+    texto = _palavras(descricao)
+    achadas = {
+        chave: erva for chave, erva in ervas.items()
+        if texto == chave or texto.startswith(chave + " ")
+    }
+    if not achadas:
+        return None
+    maior = max(len(chave) for chave in achadas)
+    candidatas = {erva.id: erva for chave, erva in achadas.items() if len(chave) == maior}
+    return next(iter(candidatas.values())) if len(candidatas) == 1 else None
+
+
 class _ErroCampo(Exception):
     def __init__(self, coluna: str, mensagem: str):
         super().__init__(mensagem)
@@ -198,8 +234,8 @@ def importar_infinity(ctx: ContextoImportacao) -> int:
     }
     ervas: dict[str, Erva] = {}
     for erva in ctx.db.scalars(select(Erva)):
-        ervas.setdefault(normalizar(erva.nome), erva)
-        ervas.setdefault(normalizar(erva.codigo), erva)
+        ervas.setdefault(_palavras(erva.nome), erva)
+        ervas.setdefault(_palavras(erva.codigo), erva)
 
     def celula(linha: list, campo: str):
         j = colunas.get(campo)
@@ -230,9 +266,13 @@ def importar_infinity(ctx: ContextoImportacao) -> int:
             )
             continue
         produto = str(celula(linha, "produto")).strip()
-        erva = ervas.get(normalizar(produto))
+        erva = _erva_da_descricao(produto, ervas)
         if erva is None:
-            ctx.erro_linha(numero, f"Produto {produto!r} não é uma erva cadastrada", coluna=ROTULO["produto"])
+            ctx.erro_linha(
+                numero,
+                f"Produto {produto!r} não começa pelo nome de uma erva cadastrada",
+                coluna=ROTULO["produto"],
+            )
             continue
 
         def ler(campo: str, conversor):
@@ -246,12 +286,19 @@ def importar_infinity(ctx: ContextoImportacao) -> int:
             dia = ler("data", _data)
             hora_inicial = ler("hora_inicial", _hora)
             hora_final = ler("hora_final", _hora)
+            hora_registro = (
+                None if celula(linha, "hora_registro") in (None, "")
+                else ler("hora_registro", _hora)
+            )
             try:
                 inicio = datetime.combine(dia, hora_inicial)
+                if hora_registro is not None and inicio - datetime.combine(dia, hora_registro) > TOLERANCIA_REGISTRO:
+                    inicio -= timedelta(days=1)  # preenchido depois da meia-noite
+                dia = inicio.date()
                 fim = datetime.combine(dia, hora_final)
                 if fim <= inicio:  # carga que passa da meia-noite
                     fim += timedelta(days=1)
-            except OverflowError as erro:  # 31/12/9999 virando o dia
+            except OverflowError as erro:  # 31/12/9999 virando o dia (ou 01/01/0001 voltando)
                 raise _ErroCampo(ROTULO["data"], f"Data inválida: {dia:%d/%m/%Y}") from erro
             quantidade = ler("quantidade", lambda v: _na_faixa(_numero(v), "quantidade"))
             if celula(linha, "duracao") in (None, ""):

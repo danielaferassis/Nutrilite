@@ -7,6 +7,10 @@ e o plano aprovado que vale em cada dia (app/vigencia.py).
   cada dia sem bloqueio do secador e dentro dos dias de operação do plano que
   vale no dia (sem plano no dia, o dia conta). Mesmo denominador da ocupação
   planejada do motor.
+- Carga que passa da meia-noite: as horas apontadas são divididas entre os
+  dias pelo relógio (23:10–01:40 → 50 min num dia, 1h40 no outro), na proporção
+  da duração apontada. A carga em si (contagem, kg, performance e aderência)
+  fica no dia do início. Só contam as horas que caem dentro do período.
 - Performance = tempo padrão ÷ tempo real das cargas. Tempo padrão de uma carga:
   horas_por_carga (POR_CARGA) ou kg ÷ kg_fresco_por_hora (CONTINUO), da
   capacidade erva × secador. Carga sem esse parâmetro fica de fora e é contada.
@@ -28,7 +32,7 @@ Percentuais com 1 casa.
 
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
 from sqlalchemy import select
@@ -141,6 +145,20 @@ def _dias(de: date, ate: date):
         dia += timedelta(days=1)
 
 
+def _horas_por_dia(inicio: datetime, fim: datetime, horas: float) -> list[tuple[date, float]]:
+    """Horas da carga em cada dia do relógio, proporcionais ao trecho de inicio–fim no dia."""
+    total = (fim - inicio).total_seconds()
+    if total <= 0:
+        return [(inicio.date(), horas)]
+    partes = []
+    corte = inicio
+    while corte < fim:
+        proximo = min(fim, datetime.combine(corte.date() + timedelta(days=1), time()))
+        partes.append((corte.date(), horas * (proximo - corte).total_seconds() / total))
+        corte = proximo
+    return partes
+
+
 def calcular(
     db: Session, de: date, ate: date, secadores: list[Secador], hoje: date | None = None
 ) -> Resultado:
@@ -208,16 +226,23 @@ def calcular(
     apontamentos = db.scalars(
         select(ApontamentoSecagem).where(
             ApontamentoSecagem.secador_id.in_(ids),
-            ApontamentoSecagem.data >= de,
+            # a carga da véspera pode passar da meia-noite e entrar no 1º dia
+            ApontamentoSecagem.data >= de - timedelta(days=1),
             ApontamentoSecagem.data <= ultimo,
         )
     ).all()
-    resultado.com_apontamentos = bool(apontamentos)
     for ap in apontamentos:
-        a = acc[(ap.secador_id, ap.data)]
         horas = float(ap.duracao_min) / 60
+        for dia, parte in _horas_por_dia(ap.inicio, ap.fim, horas):
+            a = acc.get((ap.secador_id, dia))
+            if a is not None:  # fora do período (ou depois de hoje) não conta
+                a.horas_apontadas += parte
+                resultado.com_apontamentos = True
+        a = acc.get((ap.secador_id, ap.data))
+        if a is None:  # começou antes do período: só as horas que caem nele
+            continue
+        resultado.com_apontamentos = True
         a.cargas += 1
-        a.horas_apontadas += horas
         a.kg_apontado[codigo_da_erva[ap.erva_id]] += float(ap.quantidade_kg)
         padrao = _tempo_padrao(capacidades.get((ap.erva_id, ap.secador_id)), ap.quantidade_kg)
         if padrao is None:
@@ -234,7 +259,7 @@ def calcular(
             f"{sem_padrao} carga(s) sem tempo padrão na Matriz de Capacidade (erva × secador): "
             "ficaram fora da performance"
         )
-    if not apontamentos:
+    if not resultado.com_apontamentos:
         resultado.avisos.append(
             "Nenhum apontamento do Infinity no período: disponibilidade e OEE ficam sem dado (n/a)"
         )
@@ -260,7 +285,7 @@ def resumo(resultado: Resultado, secadores: list[Secador]) -> tuple[list[dict], 
     dias = []
     for (secador_id, dia), a in sorted(resultado.por_dia.items(), key=lambda x: (x[0][1], x[0][0])):
         por_secador[secador_id].somar(a)
-        if a.cargas or a.horas_planejadas:
+        if a.cargas or a.horas_planejadas or a.horas_apontadas:
             dias.append({"dia": dia, "secador_id": secador_id, **indicadores(a, resultado.com_apontamentos)})
     total = Acumulado()
     for a in por_secador.values():
