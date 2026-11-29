@@ -10,11 +10,14 @@ produto, lote, quantidade, horário de início e fim e duração. Vira uma linha
 - A erva vem de "Produto (Descrição)" ("Agrião Desidratado em Processo",
   "Camomila Desidratada"…): a descrição começa pelo nome (ou código) da erva
   cadastrada. O foco é OEE por erva, então o SKU ("Produto") não é lido.
-- "Data" é o dia em que o formulário foi preenchido, e "Hora" a hora do
-  preenchimento, que vem depois do início da carga. Se o início fica mais de
+- Dia do início da carga: com a coluna "Data Início do Processo" preenchida,
+  é ela. Sem ela, é deduzido do registro: "Data" e "Hora" são o momento em que
+  o formulário foi preenchido, depois do início. Se o início fica mais de
   TOLERANCIA_REGISTRO depois da "Hora", a carga começou na véspera (ex.: Data
-  20/10, Hora 00:49, início 21:00 → começou em 19/10 às 21:00). Sem "Hora", vale
-  a Data.
+  20/10, Hora 00:49, início 21:00 → 19/10 às 21:00). Quando não dá para ter
+  certeza (sem "Hora", ou registro mais de LIMITE_REGISTRO depois do início:
+  pode ser do mesmo dia ou da véspera), a linha dá erro pedindo a data do
+  início. Nada é chutado.
 - O comentário é só observação: a fazenda limpa antes de exportar o que não
   deve entrar.
 - Duplicidade: o mesmo secador começando uma carga no mesmo horário, repetido
@@ -44,6 +47,7 @@ COLUNAS = {
     "turno": ("Turno",),
     "data": ("Data",),
     "hora_registro": ("Hora",),
+    "data_inicio": ("Data Início do Processo", "Data Início", "Data Inicial"),
     "produto": ("Produto (Descrição)",),
     "lote": ("Produto (Lote)", "Lote"),
     "batch": ("Batch-SB", "Batch"),
@@ -60,6 +64,9 @@ ROTULO = {campo: nomes[0] for campo, nomes in COLUNAS.items()}
 # Folga para quem preenche o formulário um pouco antes de iniciar a carga: só um
 # início mais de 1 h depois do preenchimento é lido como "começou na véspera"
 TOLERANCIA_REGISTRO = timedelta(hours=1)
+# Registro mais de 12 h depois do início: tanto pode ser do mesmo dia quanto da
+# véspera (ex.: carga das 09:00 registrada às 22:00, ou às 22:00 do dia seguinte)
+LIMITE_REGISTRO = timedelta(hours=12)
 
 # Até onde procurar o cabeçalho numa planilha (pode haver título antes)
 LINHAS_CABECALHO = 20
@@ -117,6 +124,11 @@ def _localizar_cabecalho(linhas: list[list]) -> tuple[int, dict[str, int]]:
         faltando = [ROTULO[c] for c in OBRIGATORIAS if c not in colunas]
         if faltando:
             raise ErroImportacao(f"Faltam colunas no arquivo do Infinity: {', '.join(faltando)}")
+        if "hora_registro" not in colunas and "data_inicio" not in colunas:
+            raise ErroImportacao(
+                "Precisamos saber em que dia cada carga começou: o export do Infinity deve "
+                "trazer a coluna 'Hora' (hora do registro) ou 'Data Início do Processo'"
+            )
         return i, colunas
     raise ErroImportacao("Não encontrei o cabeçalho do Infinity (coluna 'Processo')")
 
@@ -202,6 +214,11 @@ def _erva_da_descricao(descricao: str, ervas: dict[str, Erva]) -> Erva | None:
     maior = max(len(chave) for chave in achadas)
     candidatas = {erva.id: erva for chave, erva in achadas.items() if len(chave) == maior}
     return next(iter(candidatas.values())) if len(candidatas) == 1 else None
+
+
+def _horas_txt(intervalo: timedelta) -> str:
+    horas, minutos = divmod(int(intervalo.total_seconds() // 60), 60)
+    return f"{horas}h{minutos:02d}"
 
 
 class _ErroCampo(Exception):
@@ -290,10 +307,32 @@ def importar_infinity(ctx: ContextoImportacao) -> int:
                 None if celula(linha, "hora_registro") in (None, "")
                 else ler("hora_registro", _hora)
             )
+            data_inicio = (
+                None if celula(linha, "data_inicio") in (None, "")
+                else ler("data_inicio", _data)
+            )
+            if data_inicio is None and hora_registro is None:
+                raise _ErroCampo(
+                    ROTULO["hora_registro"],
+                    "Sem a Hora do registro não dá para saber em que dia a carga começou: "
+                    "preencha a Hora ou a coluna 'Data Início do Processo'",
+                )
             try:
-                inicio = datetime.combine(dia, hora_inicial)
-                if hora_registro is not None and inicio - datetime.combine(dia, hora_registro) > TOLERANCIA_REGISTRO:
-                    inicio -= timedelta(days=1)  # preenchido depois da meia-noite
+                if data_inicio is not None:
+                    inicio = datetime.combine(data_inicio, hora_inicial)
+                else:
+                    registro = datetime.combine(dia, hora_registro)
+                    inicio = datetime.combine(dia, hora_inicial)
+                    if inicio - registro > TOLERANCIA_REGISTRO:
+                        inicio -= timedelta(days=1)  # preenchido depois da meia-noite
+                    if registro - inicio > LIMITE_REGISTRO:
+                        raise _ErroCampo(
+                            ROTULO["data_inicio"],
+                            f"Não dá para saber em que dia a carga começou: o registro "
+                            f"({registro:%d/%m/%Y %H:%M}) foi feito {_horas_txt(registro - inicio)} depois "
+                            f"do início às {hora_inicial:%H:%M}, que pode ser do mesmo dia ou da véspera. "
+                            "Precisamos da data do início: preencha a coluna 'Data Início do Processo' nesta linha",
+                        )
                 dia = inicio.date()
                 fim = datetime.combine(dia, hora_final)
                 if fim <= inicio:  # carga que passa da meia-noite

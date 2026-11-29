@@ -247,7 +247,7 @@ def test_registro_depois_da_meia_noite_a_carga_comecou_na_vespera(banco, tmp_pat
         ("00:13:13", "00:00"),  # carga da meia-noite registrada logo depois
         ("06:30:00", "07:00"),  # preenchido um pouco antes de começar (até 1 h de folga)
         ("06:00:00", "07:00"),  # exatamente 1 h antes ainda é o mesmo dia
-        ("", "21:00"),  # sem a hora do registro: vale a Data
+        ("19:00:00", "07:00"),  # exatamente 12 h depois ainda é aceito
     ],
 )
 def test_inicio_fica_no_dia_da_data(banco, tmp_path, hora, inicio):
@@ -259,13 +259,58 @@ def test_inicio_fica_no_dia_da_data(banco, tmp_path, hora, inicio):
     assert apontamento.inicio.date() == date(2026, 12, 1)
 
 
-def test_arquivo_sem_coluna_hora_usa_a_data(banco, tmp_path):
+@pytest.mark.parametrize(
+    ("hora", "inicio", "trecho"),
+    [
+        # Carga das 07:00 registrada às 19:30: mesmo dia ou a das 07:00 da véspera?
+        ("19:30:00", "07:00", "o registro (01/12/2026 19:30) foi feito 12h30 depois do início às 07:00"),
+        # Registro às 08:00 de uma carga das 09:10: 1h10 antes não é folga, então
+        # seria da véspera, 22h50 antes do registro; não dá para ter certeza
+        ("08:00:00", "09:10", "foi feito 22h50 depois do início às 09:10"),
+    ],
+)
+def test_registro_longe_do_inicio_da_erro_pedindo_a_data_do_inicio(banco, tmp_path, hora, inicio, trecho):
+    ctx = importar(banco, tmp_path, [linha(), linha(Hora=hora, **{"Hora Inicial": inicio, "Hora Final": "23:00"})])
+
+    ((numero, coluna, mensagem),) = [(e.linha, e.coluna, e.mensagem) for e in ctx.erros]
+    assert (numero, coluna) == (3, "Data Início do Processo")
+    assert mensagem.startswith("Não dá para saber em que dia a carga começou")
+    assert trecho in mensagem
+    assert mensagem.endswith("preencha a coluna 'Data Início do Processo' nesta linha")
+    assert apontamentos(banco) == []  # tudo ou nada
+
+
+def test_linha_sem_hora_do_registro_da_erro(banco, tmp_path):
+    ctx = importar(banco, tmp_path, [linha(Hora="")])
+
+    assert [(e.linha, e.coluna, e.mensagem.split(":")[0]) for e in ctx.erros] == [
+        (2, "Hora", "Sem a Hora do registro não dá para saber em que dia a carga começou"),
+    ]
+
+
+def test_arquivo_sem_hora_nem_data_do_inicio_e_recusado(banco, tmp_path):
     cabecalho = [c for c in CABECALHO if c != "Hora"]
-    valores = [v for c, v in zip(CABECALHO, linha(**{"Hora Inicial": "21:00", "Hora Final": "23:30"})) if c != "Hora"]
-    ctx = importar(banco, tmp_path, [valores], cabecalho=cabecalho)
+    with pytest.raises(ErroImportacao, match="Precisamos saber em que dia cada carga começou"):
+        importar(banco, tmp_path, [linha()[:-1]], cabecalho=cabecalho)
+
+
+def test_data_inicio_do_processo_vale_sem_deduzir(banco, tmp_path):
+    cabecalho = [*CABECALHO, "Data Início do Processo"]
+    ctx = importar(banco, tmp_path, [
+        # Seria erro pela dedução (registro 12h30 depois); com a data, não há dúvida
+        [*linha(Hora="19:30:00", **{"Hora Inicial": "07:00", "Hora Final": "09:00"}), "30/11/2026"],
+        # Sem a Hora do registro, a data do início basta
+        [*linha(Hora="", **{"Hora Inicial": "21:00", "Hora Final": "01:00", "Duração": ""}), "01/12/2026"],
+        # Coluna vazia na linha: volta a deduzir pelo registro
+        [*linha(Data="02/12/2026", Hora="00:30:00", **{"Hora Inicial": "22:00", "Hora Final": "23:30"}), ""],
+    ], cabecalho=cabecalho)
 
     assert ctx.total_erros == 0
-    assert [a.inicio for a in apontamentos(banco)] == [datetime(2026, 12, 1, 21)]
+    assert [(a.data, a.inicio, a.fim) for a in apontamentos(banco)] == [
+        (date(2026, 11, 30), datetime(2026, 11, 30, 7), datetime(2026, 11, 30, 9)),
+        (date(2026, 12, 1), datetime(2026, 12, 1, 21), datetime(2026, 12, 2, 1)),
+        (date(2026, 12, 1), datetime(2026, 12, 1, 22), datetime(2026, 12, 1, 23, 30)),
+    ]
 
 
 def test_comentario_nao_tira_a_linha(banco, tmp_path):

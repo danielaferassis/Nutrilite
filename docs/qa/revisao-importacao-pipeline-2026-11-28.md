@@ -54,7 +54,7 @@ Decisões do Tales, a partir da conversa com o cliente:
 | F5 e F6 (aprovação) | **Em aberto** (P8). |
 | I1 (produto → erva) | **Corrigido:** a erva vem de "Produto (Descrição)" (obrigatória). O SKU não é lido. |
 | I3 ("Desconsiderar") | **Fora do sistema:** o comentário não é lido como instrução. A fazenda limpa o export antes de importar. |
-| I2 (dia da carga) | **Corrigido:** início mais de 1 h depois da "Hora" do registro = começou na véspera. |
+| I2 (dia da carga) | **Corrigido:** início mais de 1 h depois da "Hora" do registro = começou na véspera. Sem "Hora", ou com o registro mais de 12 h depois do início, a linha dá erro pedindo a "Data Início do Processo" (coluna opcional). Pedir à fazenda que o export traga essa data. |
 | F7 (carga dividida entre dois dias) | **Corrigido:** as horas apontadas são divididas entre os dias pelo relógio. Contagem, kg, performance e aderência ficam no dia do início. |
 | I4 e I5 | **Adiados.** |
 | F8 e F9 | **Corrigidos.** |
