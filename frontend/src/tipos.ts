@@ -173,81 +173,18 @@ export interface Demanda {
   criado_por: UsuarioResumo;
 }
 
-/** Ajuste do PCP no kg de uma previsão já travada (com motivo). */
-export interface AjustePrevisao {
-  id: number;
-  kg_anterior: string;
-  kg_novo: string;
-  motivo: string;
-  ajustado_por: UsuarioResumo;
-  ajustado_em: string;
-}
-
-/**
- * Previsão SEMANAL de erva fresca: o produtor promete kg para a semana, sem dia certo.
- * Muda até o domingo anterior; a partir da segunda-feira fica travada (só o PCP ajusta, com motivo).
- */
 export interface Previsao {
   id: number;
   erva: Resumo;
   origem: Origem;
-  /** Segunda-feira da semana (YYYY-MM-DD). */
-  semana: string;
-  /** Sexta-feira: último dia para o produtor entregar. */
-  prazo_entrega: string;
+  data_chegada: string;
   kg_fresco: string;
-  /** Talhão ou identificação livre do produtor. */
+  /** Talhão ou identificação livre do produtor (informativo). */
   talhao: string | null;
   observacao: string | null;
-  /** Veio da planilha de acompanhamento (a reimportação sincroniza só estas). */
-  importada: boolean;
-  /** Já tem entrega registrada. */
+  /** Já tem recebimento: não pode mais ser alterada nem removida. */
   recebida: boolean;
-  /** A semana já começou. */
-  travada: boolean;
-  ajustes: AjustePrevisao[];
   criado_por: UsuarioResumo;
-}
-
-/** Previsão semanal que a importação da planilha cria, altera ou remove. */
-export interface LinhaImportacaoPrevisao {
-  semana: string;
-  origem: Origem;
-  /** kg novo (null ao remover). */
-  kg_fresco: string | null;
-  /** kg que está no sistema (alterar/remover). */
-  kg_atual: string | null;
-  previsao_id: number | null;
-  /** Linha da planilha (criar/alterar). */
-  linha: number | null;
-}
-
-/** Prévia (aplicada = false) ou resultado da importação da planilha de acompanhamento. */
-export interface ImportacaoPrevisoes {
-  aplicada: boolean;
-  /** Só as abas visíveis. */
-  abas: string[];
-  aba: string;
-  /** As colunas em amarelo ("PREENCHER") lidas, cada uma com a sua origem (null = falta escolher). */
-  colunas: { coluna: string; cabecalho: string; origem: Origem | null }[];
-  erva_sugerida_id: number | null;
-  /** Erva usada na comparação; null = falta escolher. */
-  erva_id: number | null;
-  /** Alguma coluna ("In Natura kg") não define a origem: vale a da aba ou a escolhida. */
-  origem_necessaria: boolean;
-  /** Pelo nome da aba ("Pesquisa" = P&D); null = a aba mistura origens ou não indica. */
-  origem_sugerida: Origem | null;
-  /** Usada nas colunas sem origem própria; null = falta escolher. */
-  origem: Origem | null;
-  de: string | null;
-  ate: string | null;
-  total_kg: string;
-  criar: LinhaImportacaoPrevisao[];
-  alterar: LinhaImportacaoPrevisao[];
-  remover: LinhaImportacaoPrevisao[];
-  avisos: string[];
-  /** Com erro, nada é gravado. */
-  erros: { linha: number | null; coluna: string | null; mensagem: string }[];
 }
 
 export interface Bloqueio {
@@ -335,11 +272,7 @@ export interface PlanoDetalhe extends PlanoResumo, ResultadoSimulacao {
   parametros: { dias_operacao: number[] | null; [chave: string]: unknown };
 }
 
-/**
- * Situação da previsão da semana: aberta (ainda não começou), em_andamento (até a sexta),
- * cumprida (recebido = previsto), fora_da_previsao (qualquer diferença), nao_prevista (entrega sem previsão).
- */
-export type SituacaoChegada = 'aberta' | 'em_andamento' | 'cumprida' | 'fora_da_previsao' | 'nao_prevista';
+export type SituacaoChegada = 'recebida' | 'aguardando' | 'atrasada' | 'nao_prevista';
 
 export interface Recebimento {
   id: number;
@@ -352,25 +285,16 @@ export interface Recebimento {
   registrado_por: UsuarioResumo;
 }
 
-/** A previsão de uma semana e as entregas diárias dela, ou uma chegada não prevista. */
 export interface Chegada {
   previsao_id: number | null;
   erva: Resumo;
   origem: Origem;
-  /** Segunda-feira; null = chegada não prevista. */
-  semana: string | null;
-  /** Sexta da semana. */
-  prazo_entrega: string | null;
+  data_prevista: string | null;
   kg_previsto: string | null;
   recebimentos: Recebimento[];
   kg_recebido: string;
-  /** recebido − previsto; null sem previsão ou com a semana aberta e nada recebido. */
   desvio_kg: string | null;
-  desvio_pct: number | null;
   situacao: SituacaoChegada;
-  /** O PCP ajustou o kg depois de a semana travar. */
-  ajustada: boolean;
-  talhao: string | null;
 }
 
 /** Dias seguidos (inclusivos) em que um plano aprovado vale. */

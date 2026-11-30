@@ -14,9 +14,9 @@ import {
 import { ReactNode } from 'react';
 
 import { query } from '../api';
-import { ROTULO_ESTAGIO, ROTULO_ORIGEM, ROTULO_PENDENCIA, formatarData, formatarHoras, formatarSemana, formatarKg, formatarPct, hojeIso } from '../formatar';
+import { ROTULO_ESTAGIO, ROTULO_ORIGEM, ROTULO_PENDENCIA, formatarData, formatarHoras, formatarKg, formatarPct, hojeIso } from '../formatar';
 import { useApi } from '../hooks';
-import { ConfiabilidadeOrigem, confiabilidadePorOrigem, foraDaPrevisao } from '../indicadores';
+import { ConfiabilidadeOrigem, confiabilidadePorOrigem, naoChegaram } from '../indicadores';
 import { useSessao } from '../sessao';
 import { Bloqueio, Cronograma as CronogramaT, Demanda, PlanoDetalhe, PlanoResumo } from '../tipos';
 import { Cronograma } from './ResultadoPlano';
@@ -91,7 +91,7 @@ export default function DashboardPCP() {
   const confiabilidade = historico.dados
     ? confiabilidadePorOrigem(historico.dados.chegadas, passado, historico.dados.hoje)
     : [];
-  const faltando = historico.dados ? foraDaPrevisao(historico.dados.chegadas) : [];
+  const faltando = historico.dados ? naoChegaram(historico.dados.chegadas) : [];
   const chegadasSemana = semana.dados?.chegadas.filter((c) => c.previsao_id !== null) ?? [];
   const bloqueiosSemana = (bloqueios.dados ?? []).filter((b) => b.inicio <= fimSemana && b.fim >= hoje);
   const pendencias = plano.dados?.pendencias ?? [];
@@ -107,7 +107,7 @@ export default function DashboardPCP() {
     { titulo: 'Previsto', valor: (c) => formatarKg(c.kgPrevisto), ordenar: (c) => c.kgPrevisto, alinhar: 'direita' },
     { titulo: 'Recebido', valor: (c) => formatarKg(c.kgRecebido), ordenar: (c) => c.kgRecebido, alinhar: 'direita' },
     { titulo: 'Aderência', valor: (c) => <PctComBarra pct={c.aderenciaPct} />, ordenar: (c) => c.aderenciaPct ?? -1 },
-    { titulo: 'Semanas cumpridas', valor: (c) => <PctComBarra pct={c.cumpridasPct} />, ordenar: (c) => c.cumpridasPct ?? -1 },
+    { titulo: 'Pontualidade', valor: (c) => <PctComBarra pct={c.pontualidadePct} />, ordenar: (c) => c.pontualidadePct ?? -1 },
   ];
 
   const colunasDemandas: Coluna<Demanda>[] = [
@@ -234,8 +234,8 @@ export default function DashboardPCP() {
                     key={`c${c.previsao_id}`}
                     icone={PackageX}
                     cor="bg-amber-100 text-amber-700"
-                    titulo={`Fora da previsão: ${c.erva.nome}`}
-                    texto={`Semana ${formatarSemana(c.semana!)} · ${ROTULO_ORIGEM[c.origem]} · previsto ${formatarKg(c.kg_previsto!)}, recebido ${formatarKg(c.kg_recebido)}`}
+                    titulo={`Não chegou: ${c.erva.nome}`}
+                    texto={`Previsão #${c.previsao_id} · ${ROTULO_ORIGEM[c.origem]} · ${formatarKg(c.kg_previsto!)} para ${formatarData(c.data_prevista!)}`}
                   />
                 ))}
                 {bloqueiosSemana.map((b) => (

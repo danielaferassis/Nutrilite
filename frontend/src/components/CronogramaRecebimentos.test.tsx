@@ -29,20 +29,15 @@ const CRONOGRAMA = {
   alocacoes: [],
   chegadas: [
     {
-      // Semana de 30/11; hoje é sábado 05/12: a sexta passou e faltaram 300 kg
       previsao_id: 1,
       erva: ERVA,
       origem: 'procompete',
-      semana: '2026-11-30',
-      prazo_entrega: '2026-12-04',
+      data_prevista: '2026-12-01',
       kg_previsto: '800.000',
       recebimentos: [RECEBIMENTO],
       kg_recebido: '500.000',
       desvio_kg: '-300.000',
-      desvio_pct: -37.5,
-      situacao: 'fora_da_previsao',
-      ajustada: false,
-      talhao: null,
+      situacao: 'recebida',
     },
   ],
 };
@@ -62,11 +57,7 @@ describe('CronogramaRecebimentos', () => {
     expect(screen.getByText('Corrigir recebimento de Erva A (Procompete)')).toBeInTheDocument();
     // Correção não troca a erva nem a origem
     expect(screen.queryByLabelText('Origem')).not.toBeInTheDocument();
-    // A entrega continua presa à semana da previsão
-    const data = screen.getByLabelText('Data da entrega');
-    expect(data).toHaveValue('02/12/2026');
-    expect(data).toHaveAttribute('min', '2026-11-30');
-    expect(data).toHaveAttribute('max', '2026-12-05');
+    expect(screen.getByLabelText('Data da chegada')).toHaveValue('02/12/2026');
 
     const kg = screen.getByLabelText('Kg de erva fresca recebidos');
     await usuario.clear(kg);
@@ -82,7 +73,7 @@ describe('CronogramaRecebimentos', () => {
   it('quem só consulta não vê corrigir nem remover', async () => {
     renderizarTela(<CronogramaRecebimentos />, rotas(), ['cronograma.consultar']);
 
-    await screen.findByText('Previsões semanais e entregas');
+    await screen.findByText('Chegadas de erva fresca');
     expect(screen.queryByText('corrigir')).not.toBeInTheDocument();
     expect(screen.queryByText('remover')).not.toBeInTheDocument();
   });
@@ -100,35 +91,9 @@ describe('CronogramaRecebimentos', () => {
 
       expect(arquivos[0].nome).toBe('chegadas_2026-12-01_a_2026-12-07.csv');
       const linhas = await linhasCsv(arquivos[0].blob);
-      expect(linhas[0]).toBe(
-        'Previsão;Erva;Origem;Semana (segunda);Entrega até;Previsto (kg);Entregas;Recebido (kg);Desvio (kg);Desvio (%);Situação;Ajustada pelo PCP'
-      );
-      expect(linhas[1]).toBe('1;Erva A;Procompete;30/11/2026;04/12/2026;800;02/12/2026: 500;500;-300;-37,5;Fora da previsão;');
+      expect(linhas[0]).toBe('Previsão;Erva;Origem;Prevista para;Previsto (kg);Recebido em;Recebido (kg);Desvio (kg);Situação');
+      expect(linhas[1]).toBe('1;Erva A;Procompete;01/12/2026;800;02/12/2026;500;-300;Recebida');
     });
-  });
-
-  it('mostra desvio em kg e %, e "faltam" enquanto a semana está em andamento', async () => {
-    const emAndamento = {
-      ...CRONOGRAMA.chegadas[0], previsao_id: 2, situacao: 'em_andamento', desvio_kg: '-200.000', desvio_pct: -25,
-    };
-    const aberta = {
-      ...CRONOGRAMA.chegadas[0], previsao_id: 3, semana: '2026-12-07', prazo_entrega: '2026-12-11',
-      recebimentos: [], kg_recebido: '0', desvio_kg: null, desvio_pct: null, situacao: 'aberta',
-    };
-    renderizarTela(
-      <CronogramaRecebimentos />,
-      rotas({ 'GET /cronograma': { ...CRONOGRAMA, chegadas: [...CRONOGRAMA.chegadas, emAndamento, aberta] } }),
-      ['recebimento.registrar']
-    );
-
-    const linha = (texto: string) => screen.getByText(texto).closest('tr')!;
-    await screen.findByText('#3');
-    expect(linha('#1')).toHaveTextContent('-300 kg');
-    expect(linha('#1')).toHaveTextContent('-37,5%');
-    expect(linha('#2')).toHaveTextContent('faltam 200 kg');
-    // Semana que ainda não começou não aceita entrega
-    expect(linha('#3')).not.toHaveTextContent('Registrar entrega');
-    expect(linha('#2')).toHaveTextContent('Registrar entrega');
   });
 
   it('mostra na linha do tempo os dias em que cada aprovado vale', async () => {
@@ -167,9 +132,7 @@ describe('CronogramaRecebimentos', () => {
       ['recebimento.registrar']
     );
 
-    await usuario.click(await screen.findByText('Registrar entrega'));
-    // Hoje (05/12) é depois do domingo? Não: a data sugerida é hoje, dentro da semana
-    expect(screen.getByLabelText('Data da entrega')).toHaveValue('05/12/2026');
+    await usuario.click(await screen.findByText('Registrar chegada'));
     await usuario.type(screen.getByLabelText('Kg de erva fresca recebidos'), '300');
     const registrar = screen.getByRole('button', { name: /^Registrar$/ });
     await usuario.dblClick(registrar);
@@ -177,7 +140,7 @@ describe('CronogramaRecebimentos', () => {
 
     expect(registrar).toBeDisabled();
     pendente.responder();
-    await screen.findByText('Entrega registrada');
+    await screen.findByText('Recebimento registrado');
     expect(escritas(chamadas)).toEqual([
       expect.objectContaining({ metodo: 'POST', caminho: '/recebimentos', corpo: expect.objectContaining({ kg_fresco: '300' }) }),
     ]);

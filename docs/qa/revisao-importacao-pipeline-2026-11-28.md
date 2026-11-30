@@ -27,7 +27,24 @@ Suítes de teste:
 
 ---
 
-## Status (depois das decisões de 28/11)
+## Atualização de 30/11: previsão volta a ser diária
+
+A planilha "Acompanhamento Produção de Ervas" é o **orçamento anual** (promessas do ano), não a previsão de entrega. A previsão de entrega é **diária**. Por isso:
+
+- O modelo semanal descrito abaixo foi desfeito. A migration `9d4b7e2a1c58` desfaz a `f3a8c1d6e940` e leva junto o ajuste com motivo (`previsao_ajuste`), as regras da sexta e as situações da semana. O código de previsões, recebimentos, cronograma e simulação voltou ao que era antes de 28/11.
+- A importação de previsões por planilha foi **removida**. As previsões são cadastradas na tela. A planilha deve voltar depois como **fonte de comparação** (orçado × previsto × recebido).
+- Ficam do trabalho de 28/11:
+  - as correções do Infinity;
+  - a divisão das horas na meia-noite (F7);
+  - F8 e F9;
+  - datas em DD/MM/AAAA e a paginação da lista de previsões.
+
+| Item | Status em 30/11 |
+|---|---|
+| B1, F1, F3 e F4 | **Sem efeito:** não há mais importação de previsões. |
+| F2 (entrega parcial apaga o resto) | **Em aberto de novo** (P9): volta a premissa "o restante não é mais esperado". |
+
+## Status (depois das decisões de 28/11, substituído em 30/11 na parte de previsões)
 
 Decisões do Tales, a partir da conversa com o cliente:
 

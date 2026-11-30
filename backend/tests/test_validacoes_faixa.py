@@ -25,7 +25,7 @@ def demanda(**campos):
 
 
 def previsao(**campos):
-    return {"erva_id": 1, "origem": "procompete", "semana": "2026-11-30", "kg_fresco": "500", **campos}
+    return {"erva_id": 1, "origem": "procompete", "data_chegada": "2026-12-01", "kg_fresco": "500", **campos}
 
 
 def bloqueio(**campos):
@@ -40,7 +40,7 @@ def bloqueio(**campos):
     [
         ("/api/demandas", demanda(prazo="9999-12-31")),
         ("/api/demandas", demanda(prazo="2000-01-01")),
-        ("/api/previsoes", previsao(semana="1990-01-01")),  # segunda-feira
+        ("/api/previsoes", previsao(data_chegada="1990-01-01")),
         ("/api/bloqueios", bloqueio(inicio="2026-12-01", fim="2099-01-01")),
     ],
 )
@@ -68,8 +68,7 @@ def test_datas_nas_pontas_da_faixa_sao_aceitas(cliente, cadastro):
     cliente.logar(PCP)
 
     assert cliente.post("/api/demandas", json=demanda(prazo="2028-11-22")).status_code == 201
-    # Previsão só vale para semana futura: a ponta que importa é a de cima (última segunda)
-    assert cliente.post("/api/previsoes", json=previsao(semana="2028-11-20")).status_code == 201
+    assert cliente.post("/api/previsoes", json=previsao(data_chegada="2025-11-22")).status_code == 201
 
 
 def test_data_absurda_tambem_no_patch(cliente, cadastro):

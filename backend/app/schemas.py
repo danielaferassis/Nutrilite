@@ -8,12 +8,11 @@ from pydantic import (
     ConfigDict,
     EmailStr,
     Field,
-    computed_field,
     field_validator,
     model_validator,
 )
 
-from app import calendario, semanas
+from app import calendario
 from app.models import Estagio, ModoCapacidade, Origem, StatusImportacao, StatusPlano
 
 
@@ -489,52 +488,26 @@ class DemandaRead(BaseModel):
     atualizado_em: UtcDatetime
 
 
-def _segunda_feira(valor: date) -> date:
-    if valor.weekday() != 0:
-        raise ValueError("a semana é informada pela segunda-feira")
-    return valor
-
-
-# Semana prevista: a segunda-feira, dentro da faixa plausível
-Semana = Annotated[DataPlausivel, AfterValidator(_segunda_feira)]
-Motivo = Annotated[str | None, Field(default=None, max_length=500)]
-
-
 class PrevisaoCreate(BaseModel):
     erva_id: int = Field(gt=0)
     origem: Origem
-    semana: Semana
+    data_chegada: DataPlausivel
     kg_fresco: Kg
     talhao: Talhao
     observacao: Observacao
 
 
 class PrevisaoUpdate(BaseModel):
-    """Atualização parcial: só os campos enviados são alterados.
-
-    Semana já começada (travada): só o PCP muda, só o kg, e com `motivo`.
-    """
+    """Atualização parcial: só os campos enviados são alterados."""
 
     erva_id: int | None = Field(default=None, gt=0)
     origem: Origem | None = None
-    semana: Semana | None = None
+    data_chegada: DataPlausivel | None = None
     kg_fresco: Kg | None = None
     talhao: Talhao
     observacao: Observacao
-    motivo: Motivo  # obrigatório para ajustar previsão travada
 
-    _valida_nao_nulos = field_validator("erva_id", "origem", "semana", "kg_fresco")(_nao_nulo)
-
-
-class AjustePrevisaoRead(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: int
-    kg_anterior: Decimal
-    kg_novo: Decimal
-    motivo: str
-    ajustado_por: UsuarioResumo
-    ajustado_em: UtcDatetime
+    _valida_nao_nulos = field_validator("erva_id", "origem", "data_chegada", "kg_fresco")(_nao_nulo)
 
 
 class PrevisaoRead(BaseModel):
@@ -543,73 +516,15 @@ class PrevisaoRead(BaseModel):
     id: int
     erva: ErvaResumo
     origem: Origem
-    semana: date  # segunda-feira
+    data_chegada: date
     kg_fresco: Decimal
     talhao: str | None
     observacao: str | None
-    importada: bool
+    # Com recebimento, a previsão fica travada (a tela esconde editar/excluir)
     recebida: bool
     criado_por: UsuarioResumo
     criado_em: UtcDatetime
     atualizado_em: UtcDatetime
-    ajustes: list[AjustePrevisaoRead]
-
-    @computed_field
-    @property
-    def prazo_entrega(self) -> date:
-        """Último dia para o produtor entregar (sexta da semana)."""
-        return semanas.prazo_entrega(self.semana)
-
-    @computed_field
-    @property
-    def travada(self) -> bool:
-        """A semana já começou: só o PCP ajusta o kg, com motivo."""
-        return semanas.travada(self.semana, calendario.hoje())
-
-
-# --- Importação da planilha de acompanhamento (previsão semanal "In Natura kg") ---
-
-
-class LinhaImportacaoPrevisao(BaseModel):
-    """Uma previsão semanal que a importação cria, altera ou remove."""
-
-    semana: date
-    origem: Origem
-    kg_fresco: Decimal | None  # kg novo (None ao remover)
-    kg_atual: Decimal | None = None  # kg que está no sistema (alterar/remover)
-    previsao_id: int | None = None  # previsão existente (alterar/remover)
-    linha: int | None = None  # linha da planilha (criar/alterar)
-
-
-class ColunaImportacao(BaseModel):
-    """Uma coluna em amarelo ("PREENCHER") lida da aba."""
-
-    coluna: str  # letra, ex.: "P"
-    cabecalho: str  # ex.: "Volume Fazenda"
-    origem: Origem | None  # None = falta escolher a origem da aba
-
-
-class ImportacaoPrevisoesRead(BaseModel):
-    """Prévia (nada gravado) ou resultado (gravado) da importação."""
-
-    aplicada: bool
-    abas: list[str]  # só as abas visíveis
-    aba: str
-    colunas: list[ColunaImportacao]  # as colunas em amarelo lidas, cada uma com a sua origem
-    erva_sugerida_id: int | None  # erva cadastrada que bate com o nome da aba
-    erva_id: int | None  # erva usada na comparação (None = falta escolher)
-    # Alguma coluna ("In Natura kg") não define a origem: vale a da aba ou a escolhida
-    origem_necessaria: bool
-    origem_sugerida: Origem | None  # pelo nome da aba ("Pesquisa" = P&D); None = escolher
-    origem: Origem | None  # usada nas colunas sem origem própria (None = falta escolher)
-    de: date | None  # 1ª e última semana da aba: só esse período é sincronizado
-    ate: date | None
-    total_kg: Decimal  # soma das semanas da aba
-    criar: list[LinhaImportacaoPrevisao]
-    alterar: list[LinhaImportacaoPrevisao]
-    remover: list[LinhaImportacaoPrevisao]
-    avisos: list[str]  # o que não será mexido e por quê
-    erros: list[ImportacaoErroRead]  # com erro, nada é gravado
 
 
 # --- Simulação ---
@@ -828,28 +743,19 @@ class AlocacaoCronograma(AlocacaoRead):
 
 
 class ChegadaCronograma(BaseModel):
-    """A previsão de uma semana e as entregas dela, ou uma chegada não prevista.
-
-    Regras em app/semanas.py: qualquer diferença entre recebido e previsto é
-    desvio da previsão.
-    """
+    """Uma previsão e o que chegou dela, ou uma chegada não prevista."""
 
     previsao_id: int | None
     erva: ErvaResumo
     origem: Origem
-    semana: date | None  # segunda-feira (None = chegada não prevista)
-    prazo_entrega: date | None  # sexta da semana
+    data_prevista: date | None
     kg_previsto: Decimal | None
     recebimentos: list[RecebimentoRead]
     kg_recebido: Decimal
-    # recebido − previsto; None sem previsão ou enquanto a semana ainda está aberta
-    # e nada chegou
+    # recebido − previsto; None enquanto não chegou ou sem previsão
     desvio_kg: Decimal | None
-    desvio_pct: float | None  # desvio ÷ previsto × 100
-    # aberta | em_andamento | cumprida | fora_da_previsao | nao_prevista
+    # recebida | aguardando | atrasada (passou a data sem chegar) | nao_prevista
     situacao: str
-    ajustada: bool  # o PCP ajustou o kg depois de a semana travar
-    talhao: str | None = None
 
 
 class TrechoVigente(BaseModel):
