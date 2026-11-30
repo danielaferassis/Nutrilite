@@ -155,47 +155,16 @@ Só a regra; os valores da tabela oficial **não** entram no repositório (são 
 - Demanda ou lote de erva inativa não some: vira `PARAM_AUSENTE`.
 - Bloqueios (`/api/bloqueios`, tabela `bloqueio_secador`): entram os que tocam o horizonte, de secadores ativos. Datas inclusivas e motivo obrigatório.
 - `avisos`: limitações que não viram pendência do motor. Hoje: plano parcial, quando alguma erva ficou de fora por `PARAM_AUSENTE` (as demais foram planejadas com os secadores livres dessa erva).
-- **Previsão semanal, entrega diária** (regras em `app/semanas.py`, validadas com o cliente em 28/11/2026): veja a seção "Previsão semanal" abaixo. Cada recebimento entra como lote com data e kg reais (id `R<n>`); chegada não prevista também. Da previsão, só o **saldo** (previsto − recebido) continua esperado, como um lote na **sexta** da semana (id = id da previsão). Passada a sexta, o saldo não é mais esperado.
-- "Hoje" (recebimento no futuro, semana travada, saldo ainda esperado) é o dia no fuso da fazenda (`FUSO_FAZENDA`, padrão `America/Fortaleza`), não o do servidor em UTC.
-
-## Previsão semanal (`app/semanas.py`)
-
-O produtor informa quantos kg de erva fresca vai entregar na **semana** (segunda a domingo), sem prometer o dia. O motor (`types.py`) não mudou: a semana vira lotes diários na montagem da entrada (`app/simulacao.py`).
-
-| Regra | No sistema |
-| --- | --- |
-| A previsão muda até o domingo anterior | `POST`/`PATCH /api/previsoes` só aceitam semana que ainda não começou (`semana` = segunda-feira) |
-| Na segunda-feira da semana ela trava | `travada = semana <= hoje`. Não se remove. Só o PCP (`previsao.gerenciar`) muda, só o kg, com `motivo`, gravado em `previsao_ajuste` (quem, quando, de/para) |
-| A entrega real é diária | `recebimento`, no dia em que chegou; ligado a uma previsão, precisa cair na semana dela |
-| Entrega em outra semana (atraso) | Chegada não prevista na semana em que chegou; a semana prometida fecha com desvio |
-| O produtor entrega até a sexta | `DIA_LIMITE_ENTREGA = 4` (regra fixa, combinada com o cliente) |
-| Na simulação, o que ainda não chegou | Um lote na sexta com o saldo: pior caso para os prazos, e o pico aparece quando todos entregam no limite. Aviso na simulação explica a premissa |
-| Erva que espera menos que a janela (segunda a sexta) | Aviso: uma entrega no começo da semana pode vencer antes do que o plano supõe; registrar o recebimento e simular de novo |
-| Desvio | Qualquer diferença entre recebido e previsto (em kg e %). Antes da sexta, faltar ainda não é desvio; receber a mais já é |
-
-Situação da semana no cronograma: `aberta` (não começou), `em_andamento` (até a sexta), `cumprida` (recebido = previsto), `fora_da_previsao` (recebeu a mais, ou recebido ≠ previsto depois da sexta), `nao_prevista` (entrega sem previsão).
-
-Desconto do plano anterior (QA M7): o recebido abate primeiro o que o plano aprovado já mandou secar da previsão; o que sobrar abate o saldo ainda esperado.
+- **Recebido substitui previsto** (`/api/recebimentos`): previsão com recebimento sai da entrada, e cada recebimento entra como lote com data e kg reais (id `R<n>`). Chegada não prevista também entra. Previsão recebida não pode mais ser alterada nem removida. Premissa a validar com o PCP: com entrega parcial, o restante previsto **não** é mais esperado (se ainda vier, cadastra-se nova previsão).
+- "Hoje" (data futura de recebimento, chegada atrasada) é o dia no fuso da fazenda (`FUSO_FAZENDA`, padrão `America/Fortaleza`), não o do servidor em UTC.
 - IDs de demanda e lote saem como texto (`"12"`): é o `id` da tabela.
 
-## Importação da planilha de acompanhamento (`/api/previsoes/importacao`)
+## Previsões de entrega (`/api/previsoes`)
 
-Hoje o PCP acompanha a produção na planilha "Acompanhamento Produção de Ervas" (.xlsx). Em cada aba de erva, as colunas que os produtores/PCP preenchem estão **em amarelo**, com a nota "PREENCHER ESTA COLUNA" / "PREENCHER COLUNA EM AMARELO". A importação lê **só essas colunas** e transforma cada semana numa previsão semanal (`importada = true`). O sistema substitui a planilha aos poucos; a importação traz o que já está nela sem retrabalho.
+A previsão de erva fresca é **diária**: erva, origem, kg e data de chegada, cadastrada na tela Entrada de Previsões. Não há importação de planilha.
 
-| Aba | Coluna(s) em amarelo | Origem |
-| --- | --- | --- |
-| Agro - Camomila, Pesquisa - Picão, Pesquisa - Salsa | "In Natura kg" (bloco Planejado) | pelo nome da aba ("Agro" = Fazenda Própria, "Pesquisa" = P&D) ou escolhida |
-| Agro-Proc - Agrião | "Volume Fazenda" e "Volume ProCompet" (bloco à direita) | pelo cabeçalho: uma previsão por origem |
-
-O "Volume (kg)" do Planejado do agrião (sem amarelo) é o plano antigo e **não** é lido: em dez/2026 ele mostrava 4.015 kg e zeros onde as colunas amarelas trazem 6.200, 5.600, 9.200… kg (QA de 28/11).
-
-- **Leitura** (`app/importacao/planilha_acompanhamento.py`): acha a linha com "Semana"; entre as colunas de kg in natura ("In Natura kg", "Volume (kg)", "Volume Fazenda", "Volume ProCompet"), lê as que têm fundo amarelo (`FFFFFFCC`). Cada coluna usa o "Mês" e a "Semana" do próprio bloco. Sem nenhuma coluna amarela, lê a 1ª "In Natura kg"/"Volume (kg)" e avisa. Só abas visíveis. `-` na célula = nada.
-- **Semana → data:** num bloco de datas reais (a maioria das datas de "Mês" não cai no dia 1, como o do agrião), vale a segunda-feira da data, **não** o rótulo: no agrião a coluna "Semana" está uma semana atrás da ISO. Num bloco de marcadores ("Mês" = dia 1 e rótulo `W40`, `W07`, `W53/1`), vale a segunda-feira da semana **ISO** no ano mais perto do mês (a `W1` marcada em dezembro é do ano seguinte). Semana sem "W" usa a data real em "Mês". Linha sem mês herda o ano da vizinha mais próxima, com aviso. Semana repetida, fora da ordem ou longe do mês informado é erro da célula.
-- **Prévia** (`POST …/previa`): devolve as colunas lidas (com a origem de cada uma), o que seria criado, alterado e removido, avisos e erros por célula (ex.: `D31: Valor não numérico: '#REF!'`). Não grava nada. Sugere a erva pelo nome da aba; a origem só é pedida quando alguma coluna ("In Natura kg") não a define.
-- **Aplicar** (`POST …/importacao`): recalcula e grava tudo numa transação. Com qualquer erro de célula, nada é gravado.
-- **Sincronização** (por erva + origem de cada coluna, nas semanas dela, só previsões `importada`): chave = semana. Semana nova → cria; kg diferente → altera; semana que sumiu ou ficou com 0 → remove. Semana **já começada** nunca é criada, alterada nem removida pela planilha (vira aviso: o PCP ajusta com motivo na tela), e erro de célula numa semana travada também vira aviso. Previsões cadastradas na tela nunca são tocadas; se houver alguma nas mesmas semanas, a prévia avisa de possível duplicidade.
-- Permissão `previsao.gerenciar` (PCP). Testes com planilhas fictícias montadas no próprio teste: nenhuma planilha real entra no repositório.
-- **Dados reais:** a planilha nunca entra no repositório (`.gitignore` cobre `*.xlsx`); os testes montam planilhas fictícias no mesmo layout.
+- Em 30/11/2026 voltou a ser diária. Por dois dias ela foi semanal (migration `f3a8c1d6e940`, desfeita em `9d4b7e2a1c58`). O motivo: a planilha "Acompanhamento Produção de Ervas" é o **orçamento anual** (promessas do ano), não a previsão de entrega.
+- Essa planilha deve voltar mais tarde como **fonte de comparação** (orçado × previsto × recebido), não como entrada de previsões.
 
 ## Plano salvo (`/api/planos`)
 
@@ -213,7 +182,7 @@ O "Volume (kg)" do Planejado do agrião (sem amarelo) é o plano antigo e **não
 
 ## Cronograma (`GET /api/cronograma?de=&ate=`)
 
-Para o período: linha do tempo dos planos aprovados e substituídos, `vigencia` (trechos de dias seguidos em que cada aprovado vale), as alocações do plano que vale em cada dia e as previsões semanais com as entregas diárias, a situação da semana (veja "Previsão semanal") e o desvio (recebido − previsto, em kg e %). Na tela, aprovar um plano mostra antes quais aprovados ele substitui, se por inteiro ou só em parte dos dias, e se estão em andamento; a linha do tempo destaca os trechos vigentes.
+Para o período: linha do tempo dos planos aprovados e substituídos, `vigencia` (trechos de dias seguidos em que cada aprovado vale), as alocações do plano que vale em cada dia e as chegadas com situação (`recebida`, `aguardando`, `atrasada` = passou a data sem chegar, `nao_prevista`) e desvio (recebido − previsto). Na tela, aprovar um plano mostra antes quais aprovados ele substitui, se por inteiro ou só em parte dos dias, e se estão em andamento; a linha do tempo destaca os trechos vigentes.
 
 ## Apontamentos do Infinity (`/api/importacoes`, tipo `infinity_csv`)
 

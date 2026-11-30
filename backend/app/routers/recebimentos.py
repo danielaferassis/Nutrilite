@@ -1,10 +1,8 @@
-"""Recebimentos: a erva fresca que chegou de fato, no dia em que chegou.
+"""Recebimentos: a erva fresca que chegou de fato.
 
-Cada entrega conta para a semana em que acontece (app/semanas.py). Ligada a
-uma previsão, ela precisa cair na semana da previsão; entrega em outra semana
-(ex.: o produtor atrasou) é chegada não prevista na semana em que chegou, e a
-semana prometida fecha com desvio. Nas simulações, o recebido entra com data e
-kg reais e só o saldo da previsão (previsto − recebido) continua esperado.
+Recebimento ligado a uma previsão substitui o previsto nas simulações
+seguintes (data e kg reais). Por isso a previsão recebida fica travada:
+não pode mais ser alterada nem removida.
 """
 
 import logging
@@ -14,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
-from app import calendario, semanas
+from app import calendario
 from app.acesso import requer_alguma_permissao, requer_permissao
 from app.database import get_db
 from app.models import PrevisaoOferta, Recebimento, Usuario
@@ -42,17 +40,6 @@ def get_recebimento_or_404(recebimento_id: int, db: Session) -> Recebimento:
 def ensure_nao_futuro(dia: date) -> None:
     if dia > calendario.hoje():
         raise HTTPException(status_code=422, detail="Recebimento não pode ter data futura")
-
-
-def ensure_na_semana(previsao: PrevisaoOferta | None, dia: date) -> None:
-    if previsao is not None and semanas.inicio_da_semana(dia) != previsao.semana:
-        raise HTTPException(
-            status_code=422,
-            detail=(
-                f"A previsão é da semana {semanas.rotulo(previsao.semana)} e a entrega foi em "
-                f"{dia:%d/%m/%Y}: registre como chegada não prevista (a semana prometida fica com desvio)"
-            ),
-        )
 
 
 @router.get("", response_model=list[RecebimentoRead], dependencies=pode_consultar)
@@ -93,7 +80,6 @@ def create_recebimento(
         previsao = db.get(PrevisaoOferta, data.previsao_id)
         if previsao is None:
             raise HTTPException(status_code=422, detail="Previsão inexistente")
-        ensure_na_semana(previsao, data.data_recebimento)
         campos.update(erva_id=previsao.erva_id, origem=previsao.origem)
     else:
         ensure_erva_ativa(data.erva_id, db)
@@ -124,7 +110,6 @@ def update_recebimento(
     campos = data.model_dump(exclude_unset=True)
     if "data_recebimento" in campos:
         ensure_nao_futuro(campos["data_recebimento"])
-        ensure_na_semana(recebimento.previsao, campos["data_recebimento"])
     for campo, valor in campos.items():
         setattr(recebimento, campo, valor)
     db.commit()

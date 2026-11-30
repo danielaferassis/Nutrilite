@@ -195,8 +195,7 @@ Migration `1711dd75ad70`, sobre `c4d8f1a6b2e0`. Espelham `Demanda` e `LotePrevis
 | Tabela | Campos principais | Regras |
 | --- | --- | --- |
 | `demanda` | `erva_id`, `kg`, `estagio` (fresco, desidratado, moido), `prazo`, `reserva_kg`, `prioridade`, `criado_por_id` | `kg > 0`; `reserva_kg >= 0` (padrão 0); `prioridade` maior = mais prioritária (padrão 0) |
-| `previsao_oferta` | `erva_id`, `origem` (fazenda_propria, procompete, pd), `semana` (segunda-feira), `kg_fresco`, `talhao`, `importada`, `criado_por_id` | `kg_fresco > 0`; previsão **semanal**: muda até o domingo anterior e trava na segunda (migration `f3a8c1d6e940`, regras em `app/semanas.py`) |
-| `previsao_ajuste` | `previsao_id`, `kg_anterior`, `kg_novo`, `motivo`, `ajustado_por_id`, `ajustado_em` | Ajuste do PCP no kg de uma previsão já travada; o motivo é obrigatório (rastreabilidade) |
+| `previsao_oferta` | `erva_id`, `origem` (fazenda_propria, procompete, pd), `data_chegada`, `kg_fresco`, `criado_por_id` | `kg_fresco > 0`; a data não é reagendável pelo motor |
 
 `kg` da demanda está no estágio informado; o motor converte para fresco pelos rendimentos. `reserva_kg` e `prioridade` têm padrão porque zero é uma escolha válida do PCP, não um parâmetro de fábrica ausente.
 

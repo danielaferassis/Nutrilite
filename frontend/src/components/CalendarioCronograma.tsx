@@ -1,7 +1,7 @@
-import { CalendarClock, Truck } from 'lucide-react';
+import { Truck } from 'lucide-react';
 
-import { DIAS_SEMANA, ROTULO_SITUACAO, formatarKg } from '../formatar';
-import { Cronograma as CronogramaT, SituacaoChegada } from '../tipos';
+import { DIAS_SEMANA, formatarData, formatarKg } from '../formatar';
+import { Chegada, Cronograma as CronogramaT } from '../tipos';
 import { CORES_ERVA } from './ResultadoPlano';
 import { Legenda } from './ui';
 
@@ -12,13 +12,68 @@ const DIA_MS = 86_400_000;
 // 0 = segunda … 6 = domingo (mesma convenção do backend)
 const diaSemana = (d: string) => (new Date(utc(d)).getUTCDay() + 6) % 7;
 
-const COR_CHEGADA: Record<SituacaoChegada, string> = {
-  aberta: 'border-borda bg-white text-suave',
-  em_andamento: 'border-amber-300 bg-amber-50 text-amber-800',
-  cumprida: 'border-verde-600/40 bg-verde-50 text-verde-700',
-  fora_da_previsao: 'border-red-300 bg-red-50 text-red-700',
+type Marca = 'aguardando' | 'atrasada' | 'recebida' | 'com_desvio' | 'nao_prevista' | 'previsto_entregue';
+
+const COR_MARCA: Record<Marca, string> = {
+  aguardando: 'border-borda bg-white text-suave',
+  atrasada: 'border-red-300 bg-red-50 text-red-700',
+  recebida: 'border-verde-600/40 bg-verde-50 text-verde-700',
+  com_desvio: 'border-amber-300 bg-amber-50 text-amber-800',
   nao_prevista: 'border-blue-200 bg-blue-50 text-blue-800',
+  // Dia previsto de uma previsão entregue em outro dia: só a referência
+  previsto_entregue: 'border-dashed border-borda bg-white text-suave opacity-70',
 };
+
+interface MarcaChegada {
+  dia: string;
+  marca: Marca;
+  erva: string;
+  kg: string;
+  titulo: string;
+}
+
+/**
+ * Onde cada chegada aparece no calendário:
+ * - cada entrega real, no dia em que chegou, com o kg recebido. Verde se a
+ *   previsão foi entregue no dia e no kg previstos; âmbar se veio em outro dia
+ *   ou com outro kg; azul se não havia previsão;
+ * - a previsão ainda não recebida, no dia previsto (aguardando ou atrasada);
+ * - a previsão recebida só em outros dias deixa no dia previsto uma marca
+ *   tracejada, para mostrar o deslocamento.
+ */
+export function marcasDeChegada(chegadas: Chegada[]): MarcaChegada[] {
+  const marcas: MarcaChegada[] = [];
+  for (const c of chegadas) {
+    const erva = c.erva.nome;
+    if (c.data_prevista === null) {
+      for (const r of c.recebimentos) {
+        marcas.push({ dia: r.data_recebimento, marca: 'nao_prevista', erva, kg: r.kg_fresco,
+          titulo: `Chegada não prevista de ${erva}: ${formatarKg(r.kg_fresco)}` });
+      }
+      continue;
+    }
+    const previsto = `${formatarKg(c.kg_previsto ?? 0)} previstos para ${formatarData(c.data_prevista)}`;
+    if (c.recebimentos.length === 0) {
+      marcas.push({ dia: c.data_prevista, marca: c.situacao === 'atrasada' ? 'atrasada' : 'aguardando', erva,
+        kg: c.kg_previsto ?? '0', titulo: `Chegada prevista de ${erva}: ${previsto}${c.situacao === 'atrasada' ? ' (não chegou)' : ''}` });
+      continue;
+    }
+    const semDesvio = Number(c.desvio_kg ?? 0) === 0;
+    for (const r of c.recebimentos) {
+      const noDia = r.data_recebimento === c.data_prevista;
+      const desvios = [noDia ? '' : 'em outro dia', semDesvio ? '' : `desvio de ${formatarKg(c.desvio_kg ?? 0)} na previsão`]
+        .filter(Boolean).join(', ');
+      marcas.push({ dia: r.data_recebimento, marca: noDia && semDesvio ? 'recebida' : 'com_desvio', erva, kg: r.kg_fresco,
+        titulo: `Recebidos ${formatarKg(r.kg_fresco)} de ${erva} (${previsto})${desvios ? `: ${desvios}` : ''}` });
+    }
+    if (!c.recebimentos.some((r) => r.data_recebimento === c.data_prevista)) {
+      const dias = c.recebimentos.map((r) => formatarData(r.data_recebimento)).join(', ');
+      marcas.push({ dia: c.data_prevista, marca: 'previsto_entregue', erva, kg: c.kg_previsto ?? '0',
+        titulo: `${erva}: ${previsto}, entregue em ${dias}` });
+    }
+  }
+  return marcas;
+}
 
 /**
  * Calendário do período: semanas de segunda a domingo; em cada dia, o plano que
@@ -48,13 +103,8 @@ export default function CalendarioCronograma({ dados }: { dados: CronogramaT }) 
       });
     return [...soma.values()].sort((a, b) => a.secador.localeCompare(b.secador));
   };
-  // Previsão semanal: aparece na sexta (prazo de entrega), com a situação da semana
-  const prazos = (d: string) => dados.chegadas.filter((c) => c.prazo_entrega === d);
-  // Entregas reais: cada uma no dia em que chegou
-  const entregas = (d: string) =>
-    dados.chegadas.flatMap((c) =>
-      c.recebimentos.filter((r) => r.data_recebimento === d).map((r) => ({ chegada: c, recebimento: r }))
-    );
+  const marcas = marcasDeChegada(dados.chegadas);
+  const chegadas = (d: string) => marcas.filter((m) => m.dia === d);
 
   return (
     <div>
@@ -70,9 +120,8 @@ export default function CalendarioCronograma({ dados }: { dados: CronogramaT }) 
           const hoje = d === dados.hoje;
           const plano = planoDoDia(d);
           const itens = secagem(d);
-          const prazo = prazos(d);
-          const cheg = entregas(d);
-          const vazio = itens.length === 0 && cheg.length === 0 && prazo.length === 0;
+          const cheg = chegadas(d);
+          const vazio = itens.length === 0 && cheg.length === 0;
           return (
             <div
               key={d}
@@ -104,29 +153,16 @@ export default function CalendarioCronograma({ dados }: { dados: CronogramaT }) 
                   <span className="opacity-90">{formatarKg(i.kg)}</span>
                 </div>
               ))}
-              {cheg.map(({ chegada: c, recebimento: r }) => (
+              {cheg.map((m, k) => (
                 <div
-                  key={`r${r.id}`}
-                  title={`Entrega de ${c.erva.nome}: ${formatarKg(r.kg_fresco)}${c.previsao_id === null ? ' (não prevista)' : ''}`}
-                  className={`flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] ${
-                    c.previsao_id === null ? COR_CHEGADA.nao_prevista : 'border-verde-600/40 bg-verde-50 text-verde-700'
-                  }`}
+                  key={`c${k}`}
+                  title={m.titulo}
+                  data-marca={m.marca}
+                  className={`flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] ${COR_MARCA[m.marca]}`}
                 >
                   <Truck aria-hidden="true" className="size-3 shrink-0" />
                   <span className="truncate">
-                    {c.erva.nome} {formatarKg(r.kg_fresco)}
-                  </span>
-                </div>
-              ))}
-              {prazo.map((c) => (
-                <div
-                  key={`p${c.previsao_id}`}
-                  title={`Prazo da previsão semanal de ${c.erva.nome}: ${formatarKg(c.kg_previsto!)} previstos, ${formatarKg(c.kg_recebido)} recebidos (${ROTULO_SITUACAO[c.situacao]})`}
-                  className={`flex items-center gap-1 rounded-md border border-dashed px-1.5 py-0.5 text-[11px] ${COR_CHEGADA[c.situacao]}`}
-                >
-                  <CalendarClock aria-hidden="true" className="size-3 shrink-0" />
-                  <span className="truncate">
-                    {c.erva.nome} {formatarKg(c.kg_recebido)}/{formatarKg(c.kg_previsto!)}
+                    {m.erva} {formatarKg(m.kg)}
                   </span>
                 </div>
               ))}
@@ -146,10 +182,12 @@ export default function CalendarioCronograma({ dados }: { dados: CronogramaT }) 
             descricao: i === 0 ? 'cada bloco: secador · erva · kg de fresco' : undefined,
           })),
           { amostra: 'bg-verde-100', rotulo: 'v1, v2…', descricao: 'plano aprovado que vale no dia' },
-          { amostra: 'bg-verde-50 border border-verde-600/40', rotulo: 'Caminhão', descricao: 'entrega de erva fresca no dia (azul: não prevista)' },
-          { amostra: 'border border-dashed border-borda bg-white', rotulo: 'Relógio', descricao: 'prazo da previsão semanal (sexta): recebido/previsto' },
-          { amostra: 'bg-amber-50 border border-amber-300', rotulo: 'Amarelo', descricao: 'semana em andamento' },
-          { amostra: 'bg-red-50 border border-red-300', rotulo: 'Vermelho', descricao: 'fora da previsão (qualquer diferença)' },
+          { amostra: 'border border-borda bg-white', rotulo: 'Caminhão', descricao: 'chegada prevista, ainda não recebida' },
+          { amostra: 'bg-verde-50 border border-verde-600/40', rotulo: 'Verde', descricao: 'recebida no dia e no kg previstos' },
+          { amostra: 'bg-amber-50 border border-amber-300', rotulo: 'Âmbar', descricao: 'recebida em outro dia ou com outro kg' },
+          { amostra: 'bg-blue-50 border border-blue-200', rotulo: 'Azul', descricao: 'recebida sem previsão' },
+          { amostra: 'bg-red-50 border border-red-300', rotulo: 'Vermelha', descricao: 'passou do dia previsto e não chegou' },
+          { amostra: 'border border-dashed border-borda bg-white', rotulo: 'Tracejada', descricao: 'dia previsto de uma entrega feita em outro dia' },
         ]}
       />
     </div>

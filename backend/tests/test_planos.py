@@ -56,14 +56,13 @@ def test_salva_rascunho_com_resultado_e_parametros_usados(cliente, cenario):
     assert sum(a["kg_fresco"] for a in plano["alocacoes"]) == pytest.approx(800)
     assert plano["necessidades"][0]["kg_fresco"] == pytest.approx(625)
     assert plano["kpis"]["ocupacao_planejada_pct"]["SEC-1"] is not None
-    assert not [a for a in plano["avisos"] if a.startswith("Plano parcial")]
+    assert plano["avisos"] == []
     # Rastreabilidade: a entrada inteira fica gravada
     parametros = plano["parametros"]
     assert parametros["dias_operacao"] == TODOS_OS_DIAS
     assert parametros["capacidades"][0]["kg_fresco_por_hora"] == 100
     assert parametros["demandas"][0]["kg"] == 100
-    # Previsão da semana de 30/11: o motor recebeu o saldo na sexta (prazo de entrega)
-    assert parametros["lotes"][0]["data_chegada"] == "2026-12-04"
+    assert parametros["lotes"][0]["data_chegada"] == "2026-12-01"
 
 
 def test_versao_conta_planos_do_mesmo_horizonte(cliente, cenario):
@@ -195,8 +194,8 @@ def test_remove_so_rascunho(cliente, cenario):
 
 
 def test_alocacoes_saem_em_ordem_de_dia(cliente, cadastro):
-    lote(cadastro, semana=date(2026, 11, 30), kg_fresco=Decimal(3000))  # sexta 04/12, vários dias
-    lote(cadastro, semana=date(2026, 11, 23))  # sexta já passou: não entra
+    lote(cadastro, data_chegada=date(2026, 12, 3))
+    lote(cadastro, data_chegada=date(2026, 12, 1))
 
     dias = [a["dia"] for a in salvar(cliente).json()["alocacoes"]]
 
@@ -211,7 +210,7 @@ def test_plano_parcial_mostra_aviso_e_nao_pode_ser_aprovado(cliente, cenario):
 
     assert {p["erva"] for p in plano["pendencias"] if p["tipo"] == "param_ausente"} == {"ERVA-B"}
     assert {a["erva"] for a in plano["alocacoes"]} == {"ERVA-A"}
-    [aviso] = [a for a in plano["avisos"] if a.startswith("Plano parcial")]
+    [aviso] = plano["avisos"]
     assert aviso.startswith("Plano parcial: ERVA-B")
     resposta = aprovar(cliente, plano["id"])
     assert resposta.status_code == 409

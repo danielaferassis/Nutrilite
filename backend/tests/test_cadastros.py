@@ -8,7 +8,7 @@ from app import calendario, dados_ficticios
 from sqlalchemy import select
 
 from app.models import ApontamentoSecagem, Base, BloqueioSecador, Capacidade, Demanda, Erva, Rendimento, Secador, Usuario
-from tests.conftest import ADMIN_CADASTRO, FONTE_A, HOJE_REAL, PCP, TODOS_OS_DIAS, demanda, lote
+from tests.conftest import ADMIN_CADASTRO, FONTE_A, PCP, TODOS_OS_DIAS, demanda, lote
 
 
 def test_lista_ervas_ativas_por_nome(cliente):
@@ -48,8 +48,7 @@ def test_dados_ficticios_recusam_banco_com_cadastro(db):
     assert db.query(Secador).count() == 0
 
 
-def test_dados_ficticios_simulam_e_mostram_pendencias(cliente, db, monkeypatch):
-    monkeypatch.setattr(calendario, "hoje", lambda: date(2026, 12, 1))
+def test_dados_ficticios_simulam_e_mostram_pendencias(cliente, db):
     db.query(Erva).delete()
     db.commit()
 
@@ -70,17 +69,17 @@ def test_dados_ficticios_simulam_e_mostram_pendencias(cliente, db, monkeypatch):
             secador_da_salsa[a["dia"]] = a["secador"]
     # Prioridade cadastrada: picão sempre no SCB01
     assert secadores_por_erva["PICAO"] == {"SCB01"}
-    # Salsa prefere o SCB03 (maior capacidade). A previsão da semana de 07/12
-    # chega na sexta 11/12 (prazo de entrega)
-    assert secador_da_salsa == {"2026-12-11": "SCB03"}
+    # Salsa prefere o SCB03 (maior capacidade); no dia 03 ele está na campanha
+    # de camomila, então a salsa vai para o SCB02
+    assert secador_da_salsa == {"2026-12-03": "SCB02", "2026-12-09": "SCB03"}
 
-    # Troca no mesmo dia: a salsa termina a campanha e a camomila entra no que sobra
+    # Troca no mesmo dia: o lote único de fibra termina e outra erva entra
     ervas_no_dia = {}
     for a in corpo["alocacoes"]:
         do_dia = ervas_no_dia.setdefault((a["dia"], a["secador"]), [])
         if a["erva"] not in do_dia:
             do_dia.append(a["erva"])
-    assert ["SALSA", "CAMOMILA"] in ervas_no_dia.values()
+    assert ["FIBRA", "CAMOMILA"] in ervas_no_dia.values()
 
 
 def test_dados_ficticios_usam_a_data_da_fazenda(db, monkeypatch):
@@ -90,7 +89,6 @@ def test_dados_ficticios_usam_a_data_da_fazenda(db, monkeypatch):
             # 01/11 às 23h30 em Ubajara = 02/11 em UTC
             return datetime(2026, 11, 2, 2, 30, tzinfo=timezone.utc).astimezone(tz)
 
-    monkeypatch.setattr(calendario, "hoje", HOJE_REAL)  # sem o "hoje" fixo dos testes
     monkeypatch.setattr(calendario, "datetime", Relogio)
     db.query(Erva).delete()
     db.commit()
@@ -98,7 +96,7 @@ def test_dados_ficticios_usam_a_data_da_fazenda(db, monkeypatch):
     dados_ficticios.carregar(db, db.get(Usuario, PCP))
 
     demandas = db.query(Demanda).all()
-    assert min(d.prazo for d in demandas) == date(2026, 11, 13)  # hoje (01/11) + 12
+    assert min(d.prazo for d in demandas) == date(2026, 11, 6)  # hoje (01/11) + 5
 
 
 def test_dados_ficticios_trazem_historico_de_chegadas(cliente, db, monkeypatch):
@@ -109,15 +107,13 @@ def test_dados_ficticios_trazem_historico_de_chegadas(cliente, db, monkeypatch):
 
     cliente.logar(PCP)
     chegadas = cliente.get(
-        "/api/cronograma", params={"de": "2026-11-01", "ate": "2026-11-29"}
+        "/api/cronograma", params={"de": "2026-11-01", "ate": "2026-11-30"}
     ).json()["chegadas"]
 
-    # Semanas passadas: veio menos, cumprida (em duas entregas), veio mais, nada veio
-    resumo = sorted((c["situacao"], c["desvio_kg"] and float(c["desvio_kg"])) for c in chegadas)
-    assert resumo == [
-        ("cumprida", 0), ("fora_da_previsao", -250), ("fora_da_previsao", -80),
-        ("fora_da_previsao", 10), ("nao_prevista", None),
-    ]
+    situacoes = sorted(c["situacao"] for c in chegadas)
+    assert situacoes == ["atrasada", "nao_prevista", "recebida", "recebida", "recebida"]
+    desvios = sorted(float(c["desvio_kg"]) for c in chegadas if c["desvio_kg"] is not None)
+    assert desvios == [-80, 0, 10]
 
 
 # --- Escrita do cadastro (cadastro.gerenciar) ---
