@@ -65,6 +65,7 @@ export const USUARIO_TESTE = {
   nome: 'Usuária Teste',
   email: 'teste@exemplo.com',
   ativo: true,
+  trocar_senha: false,
   ultimo_login: null,
   criado_em: '2026-11-01T00:00:00Z',
   atualizado_em: '2026-11-01T00:00:00Z',

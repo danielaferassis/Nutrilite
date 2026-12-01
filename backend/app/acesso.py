@@ -143,7 +143,17 @@ def get_sessao_atual(request: Request, db: Session = Depends(get_db)) -> Sessao:
     return sessao
 
 
+TROCA_DE_SENHA_PENDENTE = "Troque a sua senha antes de continuar"
+
+
 def get_usuario_atual(sessao: Sessao = Depends(get_sessao_atual)) -> Usuario:
+    """Usuário logado, liberado para usar o sistema.
+
+    Com a troca de senha pendente (senha definida pelo administrador), tudo fica
+    bloqueado: só /auth/me, /auth/senha e /auth/logout, que usam a sessão direto.
+    """
+    if sessao.usuario.trocar_senha:
+        raise HTTPException(status_code=403, detail=TROCA_DE_SENHA_PENDENTE)
     return sessao.usuario
 
 

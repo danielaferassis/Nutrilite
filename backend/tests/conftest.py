@@ -72,7 +72,7 @@ def db():
         # usuario tem DEFAULT ... ON UPDATE do MySQL, que o SQLite não entende
         conexao.execute(text(
             "CREATE TABLE usuario (id INTEGER PRIMARY KEY, nome TEXT, email TEXT,"
-            " senha_hash TEXT, ativo BOOLEAN, ultimo_login DATETIME,"
+            " senha_hash TEXT, ativo BOOLEAN, trocar_senha BOOLEAN DEFAULT 0, ultimo_login DATETIME,"
             " criado_em DATETIME DEFAULT CURRENT_TIMESTAMP,"
             " atualizado_em DATETIME DEFAULT CURRENT_TIMESTAMP)"
         ))
@@ -81,7 +81,7 @@ def db():
         ))
         for usuario_id, codigos in PERMISSOES.items():
             conexao.execute(
-                text("INSERT INTO usuario VALUES (:id, :nome, :email, 'x', 1, NULL,"
+                text("INSERT INTO usuario VALUES (:id, :nome, :email, 'x', 1, 0, NULL,"
                      " CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"),
                 {"id": usuario_id, "nome": f"Usuário {usuario_id}", "email": f"u{usuario_id}@t"},
             )

@@ -238,3 +238,25 @@ def test_excluir_usuario_com_registros_pede_para_desativar(cliente, acesso):
     assert "Desative" in resposta.json()["detail"]
     acesso.expire_all()
     assert acesso.get(Usuario, GESTOR_GRUPOS) is not None
+
+
+# --- 3. Troca de senha obrigatória quando o administrador define a senha ---
+
+
+def test_usuario_criado_pelo_administrador_troca_a_senha_no_primeiro_acesso(cliente, acesso):
+    cliente.logar(ADMIN)
+    corpo = {"nome": "Novo", "email": "novo@exemplo.com", "senha": "senha-segura-1"}
+
+    criado = cliente.post("/api/usuarios", json=corpo).json()
+
+    assert criado["trocar_senha"] is True
+
+
+def test_senha_redefinida_por_outro_obriga_a_troca_a_propria_nao(cliente, acesso):
+    cliente.logar(ADMIN)
+
+    outro = cliente.patch(f"/api/usuarios/{GESTOR_USUARIOS}", json={"senha": "senha-nova-123"}).json()
+    proprio = cliente.patch(f"/api/usuarios/{ADMIN}", json={"senha": "senha-nova-456"}).json()
+    so_nome = cliente.patch(f"/api/usuarios/{GESTOR_GRUPOS}", json={"nome": "Outro nome"}).json()
+
+    assert (outro["trocar_senha"], proprio["trocar_senha"], so_nome["trocar_senha"]) == (True, False, False)

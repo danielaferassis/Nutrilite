@@ -43,6 +43,8 @@ export interface Usuario {
   nome: string;
   email: string;
   ativo: boolean;
+  /** Senha definida pelo administrador: o usuário troca no próximo acesso. */
+  trocar_senha: boolean;
   ultimo_login: string | null;
   criado_em: string;
   atualizado_em: string;

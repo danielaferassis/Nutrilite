@@ -21,7 +21,7 @@ Rode na máquina da apresentação, nunca na VM de produção.
    ```
    As datas são relativas ao dia em que o comando roda. **Rode no dia da banca**, para os lotes caírem nos próximos dias.
 3. Abra http://localhost:5173/login e entre.
-4. (Opcional, para mostrar perfis) No Swagger (http://localhost:8000/docs), crie um grupo "Fonte Procompete" só com `previsao.propria` e um usuário nesse grupo. Deixe uma segunda janela anônima logada com ele.
+4. (Opcional, para mostrar perfis) No Swagger (http://localhost:8000/docs), crie um grupo "Fonte PROCOMPET" só com `previsao.propria` e um usuário nesse grupo. Entre com ele numa segunda janela anônima: no primeiro acesso ele cria a própria senha (a do cadastro é provisória). Deixe essa janela aberta.
 
 ## Roteiro
 
@@ -44,7 +44,7 @@ Hoje o PCP planeja a secagem em planilhas. A erva fresca chega quando é colhida
 
 ### 4. Entrada de Previsões
 
-- **Mostrar:** os lotes previstos por origem (Fazenda Própria, Procompete, P&D) e a data de chegada.
+- **Mostrar:** os lotes previstos por origem (Fazenda Própria, PROCOMPET, P&D) e a data de chegada.
 - **Perfis (se fez o passo 4 da preparação):** na janela do usuário Fonte, ele só vê e altera as **próprias** previsões. A previsão de outra fonte devolve 404, não 403, para nem revelar que existe. **Quem garante isso é o backend**; a tela só esconde botões.
 
 ### 5. Plano de Secagem: simular

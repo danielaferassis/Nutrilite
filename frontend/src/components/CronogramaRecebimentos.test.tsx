@@ -55,7 +55,7 @@ describe('CronogramaRecebimentos', () => {
     );
 
     await usuario.click(await screen.findByText('corrigir'));
-    expect(screen.getByText('Corrigir recebimento de Erva A (Procompete)')).toBeInTheDocument();
+    expect(screen.getByText('Corrigir recebimento de Erva A (PROCOMPET)')).toBeInTheDocument();
     // Correção não troca a erva nem a origem
     expect(screen.queryByLabelText('Origem')).not.toBeInTheDocument();
     expect(screen.getByLabelText('Data da chegada')).toHaveValue('02/12/2026');
@@ -93,7 +93,7 @@ describe('CronogramaRecebimentos', () => {
       expect(arquivos[0].nome).toBe('chegadas_2026-12-01_a_2026-12-07.csv');
       const linhas = await linhasCsv(arquivos[0].blob);
       expect(linhas[0]).toBe('Previsão;Erva;Origem;Prevista para;Previsto (kg);Recebido em;Recebido (kg);Desvio (kg);Situação');
-      expect(linhas[1]).toBe('1;Erva A;Procompete;01/12/2026;800;02/12/2026;500;-300;Recebida');
+      expect(linhas[1]).toBe('1;Erva A;PROCOMPET;01/12/2026;800;02/12/2026;500;-300;Recebida');
     });
   });
 

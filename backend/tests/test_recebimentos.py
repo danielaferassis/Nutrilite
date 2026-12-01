@@ -23,7 +23,7 @@ def hoje_fixo(monkeypatch):
 
 @pytest.fixture
 def previsto(cadastro):
-    """Previsão #1: 800 kg da erva A, Procompete, chegada 01/12."""
+    """Previsão #1: 800 kg da erva A, PROCOMPET, chegada 01/12."""
     lote(cadastro)
     return cadastro
 

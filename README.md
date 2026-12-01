@@ -158,6 +158,7 @@ O login é por **sessão no servidor**, guardada num cookie `HttpOnly` (o JavaSc
 - `POST /api/auth/login` com `{email, senha}` cria a sessão e devolve o cookie `sessao` (`HttpOnly`, `Secure`, `SameSite=Strict`, `Path=/api`). No banco fica só o hash SHA-256 do token (tabela `sessao`).
 - A sessão expira após **8 h sem uso** ou **7 dias** no máximo (`SESSAO_OCIOSA_MINUTOS`, `SESSAO_MAXIMA_DIAS`).
 - Trocar a senha ou desativar o usuário derruba as sessões dele na hora.
+- **Senha provisória:** a senha que um administrador define (usuário novo em `POST /api/usuarios` ou senha redefinida de outra pessoa em `PATCH`) marca `usuario.trocar_senha`. No próximo login o usuário só consegue usar `/api/auth/me`, `/api/auth/senha` e `/api/auth/logout` (o resto responde 403 "Troque a sua senha antes de continuar") até trocar a senha por uma diferente da provisória. A tela mostra só o formulário de troca. O admin criado pelo `criar-admin` digita a própria senha e não passa por isso.
 - Login tem limite de tentativas: 5 erros por e-mail ou 20 por IP a cada 15 min (contagem em memória, zera ao reiniciar o backend).
 - Requisições que alteram dados vindas de outro site são recusadas (`Sec-Fetch-Site`/`Origin`), além do `SameSite=Strict`.
 - `COOKIE_SECURE` fica `true` por padrão (cookie só via HTTPS); o `docker-compose.yml` de dev desliga porque o acesso é por `http://`.

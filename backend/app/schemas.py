@@ -159,6 +159,8 @@ class UsuarioRead(BaseModel):
     nome: str
     email: str
     ativo: bool
+    # True até o usuário trocar a senha que o administrador definiu
+    trocar_senha: bool
     ultimo_login: UtcDatetime | None
     criado_em: UtcDatetime
     atualizado_em: UtcDatetime
