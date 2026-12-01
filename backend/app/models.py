@@ -46,6 +46,9 @@ class Usuario(Base):
     email: Mapped[str] = mapped_column(String(150))
     senha_hash: Mapped[str] = mapped_column(String(255))  # Argon2id
     ativo: Mapped[bool] = mapped_column(Boolean, server_default=text("1"))
+    # Senha definida por um administrador (usuário novo ou senha redefinida): no
+    # próximo login o usuário tem de trocá-la antes de usar o sistema
+    trocar_senha: Mapped[bool] = mapped_column(Boolean, default=False, server_default=text("0"))
     ultimo_login: Mapped[datetime | None] = mapped_column(DateTime)
     criado_em: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     atualizado_em: Mapped[datetime] = mapped_column(DateTime, server_default=ATUALIZADO_EM_DEFAULT)
@@ -439,7 +442,11 @@ class Estagio(StrEnum):
 
 
 class Origem(StrEnum):
-    """Mesmos valores de app.planner.types.Origem."""
+    """Mesmos valores de app.planner.types.Origem.
+
+    O nome exibido de PROCOMPETE é "PROCOMPET" (frontend, `ROTULO_ORIGEM`); o
+    valor interno `procompete` fica como está (contrato do motor e dados gravados).
+    """
 
     FAZENDA_PROPRIA = "fazenda_propria"
     PROCOMPETE = "procompete"

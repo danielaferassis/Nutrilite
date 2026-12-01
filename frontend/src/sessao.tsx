@@ -1,6 +1,7 @@
 import { ReactNode, createContext, useCallback, useContext, useEffect, useState } from 'react';
 
 import { apiFetch, textoDoErro } from './api';
+import TrocaSenhaObrigatoria from './components/TrocaSenhaObrigatoria';
 import { Logo } from './components/ui/Logo';
 import { SessaoAtual } from './tipos';
 
@@ -40,6 +41,8 @@ export function SessaoProvider({ children }: { children: ReactNode }) {
       </div>
     );
   }
+  // Senha provisória: nada do sistema abre antes da troca (o backend também bloqueia)
+  if (sessao.usuario.trocar_senha) return <TrocaSenhaObrigatoria sessao={sessao} aoTrocar={setSessao} />;
   return <Sessao.Provider value={{ sessao, pode }}>{children}</Sessao.Provider>;
 }
 

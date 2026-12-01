@@ -107,7 +107,8 @@ export default function GestaoUsuarios() {
         secao="Administração"
         titulo="Usuários"
         ajuda={[
-          'Cadastre nome, e-mail e senha, e marque os grupos do usuário.',
+          'Cadastre nome, e-mail e uma senha provisória, e marque os grupos do usuário. No primeiro acesso ele é obrigado a trocá-la por uma senha só dele.',
+          'Redefinir a senha de outra pessoa também vale como provisória: ela troca no próximo acesso.',
           'O que cada um pode fazer vem dos grupos (as permissões ficam em Permissões de Acesso).',
           'Para tirar o acesso sem apagar o histórico, desmarque "Ativo".',
         ]}
@@ -138,7 +139,7 @@ export default function GestaoUsuarios() {
             />
             <Input
               id="usuario-senha"
-              label={editandoId === null ? 'Senha' : 'Nova senha (em branco mantém a atual)'}
+              label={editandoId === null ? 'Senha provisória' : 'Nova senha provisória (em branco mantém a atual)'}
               type="password"
               autoComplete="new-password"
               minLength={8}
@@ -209,7 +210,12 @@ export default function GestaoUsuarios() {
             ) : (
               <span className="text-suave/70">Sem grupo</span>
             ),
-            situacao: u.ativo ? <Etiqueta cor="verde">Ativo</Etiqueta> : <Etiqueta>Inativo</Etiqueta>,
+            situacao: (
+              <div className="flex flex-wrap gap-1">
+                {u.ativo ? <Etiqueta cor="verde">Ativo</Etiqueta> : <Etiqueta>Inativo</Etiqueta>}
+                {u.trocar_senha && <Etiqueta cor="amarelo">Troca de senha pendente</Etiqueta>}
+              </div>
+            ),
             login: u.ultimo_login ? formatarDataHora(u.ultimo_login) : 'Nunca',
             acoes: (
               <div className="flex gap-2 justify-end">

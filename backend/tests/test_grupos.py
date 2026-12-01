@@ -30,7 +30,7 @@ def com_grupos(db):
         (GESTOR_GRUPOS, "grupo.gerenciar"),
     ]:
         conexao.execute(
-            text("INSERT INTO usuario VALUES (:id, 'Gestor', :email, 'x', 1, NULL,"
+            text("INSERT INTO usuario VALUES (:id, 'Gestor', :email, 'x', 1, 0, NULL,"
                  " CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"),
             {"id": usuario_id, "email": f"u{usuario_id}@t"},
         )

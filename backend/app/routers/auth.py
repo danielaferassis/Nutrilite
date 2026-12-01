@@ -95,8 +95,11 @@ def alterar_senha(
     if not verificar_senha(usuario.senha_hash, data.senha_atual):
         limite_por_email.registrar_falha(usuario.email)
         raise HTTPException(status_code=400, detail="Senha atual incorreta")
+    if data.nova_senha == data.senha_atual:
+        raise HTTPException(status_code=400, detail="A nova senha deve ser diferente da atual")
 
     usuario.senha_hash = hash_senha(data.nova_senha)
+    usuario.trocar_senha = False
     # Derruba os outros dispositivos; a sessão atual continua
     encerrar_sessoes(db, usuario.id, exceto_id=sessao.id)
     db.commit()

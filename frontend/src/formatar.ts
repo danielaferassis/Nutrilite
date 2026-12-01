@@ -35,7 +35,7 @@ export const ROTULO_ESTAGIO: Record<Estagio, string> = {
 
 export const ROTULO_ORIGEM: Record<Origem, string> = {
   fazenda_propria: 'Fazenda Própria',
-  procompete: 'Procompete',
+  procompete: 'PROCOMPET',
   pd: 'P&D',
 };
 

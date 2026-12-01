@@ -95,3 +95,33 @@ def test_rota_que_altera_dados_exige_permissao(metodo, caminho, rota):
     assert exige_permissao(rota.dependant), (
         f"{metodo} {caminho} só exige login: use requer_permissao(...) ou explique a exceção"
     )
+
+
+# Com a troca de senha pendente, só dá para ver a sessão, trocar a senha e sair
+LIBERADAS_NA_TROCA_DE_SENHA = {
+    ("GET", "/api/auth/me"),
+    ("POST", "/api/auth/senha"),
+}
+
+
+@pytest.mark.parametrize(
+    ("metodo", "caminho"),
+    [(m, c) for m, c, _ in rotas() if (m, c) not in PUBLICAS | LIBERADAS_NA_TROCA_DE_SENHA],
+)
+def test_troca_de_senha_pendente_bloqueia_o_resto(db, metodo, caminho):
+    from types import SimpleNamespace
+
+    from app.acesso import TROCA_DE_SENHA_PENDENTE, get_sessao_atual
+
+    usuario = SimpleNamespace(id=1, trocar_senha=True)
+    app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_sessao_atual] = lambda: SimpleNamespace(id=0, usuario=usuario)
+    try:
+        url = re.sub(r"\{[^}]+\}", "1", caminho)
+        resposta = TestClient(app).request(metodo, url, json={})
+    finally:
+        app.dependency_overrides.clear()
+
+    assert (resposta.status_code, resposta.json().get("detail")) == (403, TROCA_DE_SENHA_PENDENTE), (
+        f"{metodo} {caminho} respondeu {resposta.status_code}"
+    )

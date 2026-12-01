@@ -69,6 +69,7 @@ def create_usuario(
     usuario = Usuario(
         **data.model_dump(exclude={"senha", "grupo_ids"}),
         senha_hash=hash_senha(data.senha),
+        trocar_senha=True,  # a senha foi escolhida pelo administrador
     )
     usuario.grupos = grupos
     db.add(usuario)
@@ -101,6 +102,8 @@ def update_usuario(
         setattr(usuario, campo, valor)
     if data.senha is not None:
         usuario.senha_hash = hash_senha(data.senha)
+        # Senha redefinida por outro: troca obrigatória no próximo acesso
+        usuario.trocar_senha = usuario.id != atual.id
     if data.grupo_ids is not None:
         grupos = load_grupos(data.grupo_ids, db)
         # Só os grupos novos contam: manter um grupo que o usuário já tinha não concede nada

@@ -154,10 +154,10 @@ export default function EntradaPrevisoes() {
         titulo="Entrada de Previsões"
         ajuda={[
           'Cada previsão é um lote de erva fresca que vai chegar: erva, origem, kg e data. Essa é a oferta que o Plano de Secagem distribui.',
-          'Cadastre cada previsão em "Nova previsão" (fazenda, Procompete ou P&D).',
+          'Cadastre cada previsão em "Nova previsão" (fazenda, PROCOMPET ou P&D).',
           'A data de chegada não é reagendável: o que não couber nos secadores dentro da espera máxima vira perda. Previsão já recebida fica travada; corrija o recebimento no Cronograma.',
         ]}
-        descricao="Lotes de erva fresca que vão chegar (fazenda, Procompete, P&D). São a oferta que o Plano de Secagem distribui entre os secadores."
+        descricao="Lotes de erva fresca que vão chegar (fazenda, PROCOMPET, P&D). São a oferta que o Plano de Secagem distribui entre os secadores."
         acoes={
           podeCadastrar && (
             <Button icone={Plus} onClick={nova}>Nova previsão</Button>

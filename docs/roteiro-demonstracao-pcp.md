@@ -36,7 +36,7 @@ Rode numa máquina local, **não na VM de produção**: os dados fictícios não
 
 ### 1. O que está para chegar (Entrada de Previsões)
 
-- Mostre os lotes previstos por origem (Fazenda Própria, Procompete, P&D) e a data de chegada.
+- Mostre os lotes previstos por origem (Fazenda Própria, PROCOMPET, P&D) e a data de chegada.
 - **Edite** uma previsão (por exemplo, mude a data) e salve.
 - Conte que o produtor parceiro pode ter um login que **só vê e lança as próprias previsões**.
 - **Pergunte:** "Hoje, como essa informação chega até vocês? Quem lançaria isso aqui?"
