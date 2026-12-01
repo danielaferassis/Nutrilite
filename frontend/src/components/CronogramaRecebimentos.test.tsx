@@ -27,6 +27,7 @@ const CRONOGRAMA = {
   planos: [],
   vigencia: [],
   alocacoes: [],
+  bloqueios: [],
   chegadas: [
     {
       previsao_id: 1,

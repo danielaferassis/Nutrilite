@@ -182,7 +182,7 @@ A previsão de erva fresca é **diária**: erva, origem, kg e data de chegada, c
 
 ## Cronograma (`GET /api/cronograma?de=&ate=`)
 
-Para o período: linha do tempo dos planos aprovados e substituídos, `vigencia` (trechos de dias seguidos em que cada aprovado vale), as alocações do plano que vale em cada dia e as chegadas com situação (`recebida`, `aguardando`, `atrasada` = passou a data sem chegar, `nao_prevista`) e desvio (recebido − previsto). Na tela, aprovar um plano mostra antes quais aprovados ele substitui, se por inteiro ou só em parte dos dias, e se estão em andamento; a linha do tempo destaca os trechos vigentes.
+Para o período: linha do tempo dos planos aprovados e substituídos, `vigencia` (trechos de dias seguidos em que cada aprovado vale), as alocações do plano que vale em cada dia e as chegadas com situação (`recebida`, `aguardando`, `atrasada` = passou a data sem chegar, `nao_prevista`) e desvio (recebido − previsto), e os bloqueios (manutenção etc.) dos secadores ativos que tocam o período. A simulação e o plano salvo também devolvem `bloqueios`, para a tela marcar os dias parados em vez de "livre". Na tela, aprovar um plano mostra antes quais aprovados ele substitui, se por inteiro ou só em parte dos dias, e se estão em andamento; a linha do tempo destaca os trechos vigentes.
 
 ## Apontamentos do Infinity (`/api/importacoes`, tipo `infinity_csv`)
 

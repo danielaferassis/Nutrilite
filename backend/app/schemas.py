@@ -8,6 +8,7 @@ from pydantic import (
     ConfigDict,
     EmailStr,
     Field,
+    computed_field,
     field_validator,
     model_validator,
 )
@@ -585,6 +586,17 @@ class PendenciaRead(BaseModel):
     kg: float | None
 
 
+class BloqueioPeriodo(BaseModel):
+    """Secador parado (manutenção, feriado...) num período: as telas marcam esses dias."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    secador: str  # código, como nas alocações
+    inicio: date
+    fim: date  # inclusivo
+    motivo: str
+
+
 class SimulacaoRead(BaseModel):
     inicio: date
     fim: date
@@ -597,6 +609,8 @@ class SimulacaoRead(BaseModel):
     kpis: dict[str, Any]
     # Limitações da simulação que não são pendência do motor (ex.: sem bloqueios)
     avisos: list[str]
+    # Bloqueios que a simulação respeitou (secador parado nesses dias)
+    bloqueios: list[BloqueioPeriodo] = []
 
 
 # --- Plano salvo ---
@@ -630,6 +644,12 @@ class PlanoRead(PlanoResumo):
     pendencias: list[PendenciaRead]
     kpis: dict[str, Any]
     avisos: list[str]
+
+    @computed_field
+    @property
+    def bloqueios(self) -> list[BloqueioPeriodo]:
+        """Bloqueios que valiam quando o plano foi simulado (guardados nos parâmetros)."""
+        return [BloqueioPeriodo.model_validate(b) for b in (self.parametros or {}).get("bloqueios") or []]
 
 
 # --- Bloqueio de secador ---
@@ -778,6 +798,8 @@ class CronogramaRead(BaseModel):
     # Só do plano que vale em cada dia
     alocacoes: list[AlocacaoCronograma]
     chegadas: list[ChegadaCronograma]
+    # Secadores ativos parados em algum dia do período (manutenção etc.)
+    bloqueios: list[BloqueioPeriodo]
 
 
 # --- Indicadores da secagem (OEE e aderência; regras em app/indicadores.py) ---

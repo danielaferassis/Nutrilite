@@ -25,7 +25,7 @@ def create_simulacao(
     db: Session = Depends(get_db),
 ):
     dias = None if data.dias_operacao is None else frozenset(data.dias_operacao)
-    _, resultado, avisos = executar(db, data.inicio, data.fim, dias)
+    entrada, resultado, avisos = executar(db, data.inicio, data.fim, dias)
     log.info(
         "Simulação %s a %s por %s: %s alocações, %s pendências",
         data.inicio, data.fim, usuario.id, len(resultado.alocacoes), len(resultado.pendencias),
@@ -40,4 +40,5 @@ def create_simulacao(
         pendencias=resultado.pendencias,
         kpis=resultado.kpis,
         avisos=avisos,
+        bloqueios=entrada.bloqueios,
     )

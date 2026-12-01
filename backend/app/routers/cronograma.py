@@ -4,7 +4,8 @@ Junta, para um período:
 - a linha do tempo dos planos aprovados e substituídos, e os trechos em que cada
   aprovado vale (em cada dia, o aprovado mais recente que cobre o dia);
 - as alocações do plano que vale em cada dia;
-- as chegadas previstas com a situação de cada uma e o desvio do recebido.
+- as chegadas previstas com a situação de cada uma e o desvio do recebido;
+- os bloqueios (manutenção etc.) dos secadores ativos que tocam o período.
 """
 
 import logging
@@ -18,10 +19,19 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 from app import calendario
 from app.acesso import requer_alguma_permissao
 from app.database import get_db
-from app.models import Plano, PlanoAlocacao, PrevisaoOferta, Recebimento, StatusPlano
+from app.models import (
+    BloqueioSecador,
+    Plano,
+    PlanoAlocacao,
+    PrevisaoOferta,
+    Recebimento,
+    Secador,
+    StatusPlano,
+)
 from app.schemas import (
     HORIZONTE_MAXIMO_DIAS,
     AlocacaoCronograma,
+    BloqueioPeriodo,
     ChegadaCronograma,
     CronogramaRead,
     TrechoVigente,
@@ -149,6 +159,14 @@ def get_cronograma(de: date, ate: date, db: Session = Depends(get_db)):
         .order_by(Recebimento.data_recebimento, Recebimento.id)
     ).all()
 
+    bloqueios = db.scalars(
+        select(BloqueioSecador)
+        .join(BloqueioSecador.secador)
+        .options(joinedload(BloqueioSecador.secador))
+        .where(Secador.ativo.is_(True), BloqueioSecador.inicio <= ate, BloqueioSecador.fim >= de)
+        .order_by(BloqueioSecador.inicio, BloqueioSecador.id)
+    ).all()
+
     log.debug(
         "Cronograma %s a %s: %s planos, %s alocações, %s previsões, %s não previstas",
         de, ate, len(planos), len(alocacoes), len(previsoes), len(nao_previstas),
@@ -169,4 +187,8 @@ def get_cronograma(de: date, ate: date, db: Session = Depends(get_db)):
         ],
         chegadas=[_chegada_prevista(p, hoje) for p in previsoes]
         + [_chegada_nao_prevista(r) for r in nao_previstas],
+        bloqueios=[
+            BloqueioPeriodo(secador=b.secador.codigo, inicio=b.inicio, fim=b.fim, motivo=b.motivo)
+            for b in bloqueios
+        ],
     )

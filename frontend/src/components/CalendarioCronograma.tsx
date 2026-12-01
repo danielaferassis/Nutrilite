@@ -1,8 +1,9 @@
-import { Truck } from 'lucide-react';
+import { ArrowRightLeft, CircleCheck, CirclePlus, CircleX, Clock, LucideIcon, TriangleAlert, Wrench } from 'lucide-react';
 
+import { LEGENDA_CORES_ERVA, corDaErva } from '../coresErva';
 import { DIAS_SEMANA, formatarData, formatarKg } from '../formatar';
 import { Chegada, Cronograma as CronogramaT } from '../tipos';
-import { CORES_ERVA } from './ResultadoPlano';
+import { HACHURA_MANUTENCAO, bloqueiosNoDia, tituloBloqueio } from './ResultadoPlano';
 import { Legenda } from './ui';
 
 // Datas ISO sem passar pelo fuso do navegador
@@ -14,20 +15,26 @@ const diaSemana = (d: string) => (new Date(utc(d)).getUTCDay() + 6) % 7;
 
 type Marca = 'aguardando' | 'atrasada' | 'recebida' | 'com_desvio' | 'nao_prevista' | 'previsto_entregue';
 
-const COR_MARCA: Record<Marca, string> = {
-  aguardando: 'border-borda bg-white text-suave',
-  atrasada: 'border-red-300 bg-red-50 text-red-700',
-  recebida: 'border-verde-600/40 bg-verde-50 text-verde-700',
-  com_desvio: 'border-amber-300 bg-amber-50 text-amber-800',
-  nao_prevista: 'border-blue-200 bg-blue-50 text-blue-800',
-  // Dia previsto de uma previsão entregue em outro dia: só a referência
-  previsto_entregue: 'border-dashed border-borda bg-white text-suave opacity-70',
+// A cor da chegada é a da erva (escolha do cliente); a situação vem no ícone,
+// num selo branco com a cor da situação. Recebida = bloco cheio; ainda não
+// recebida = só o contorno na cor da erva; dia previsto de entrega feita em
+// outro dia = contorno tracejado.
+const SITUACAO: Record<Marca, { icone: LucideIcon; cor: string; rotulo: string; descricao: string }> = {
+  recebida: { icone: CircleCheck, cor: 'text-verde-700', rotulo: 'Recebida', descricao: 'no dia e no kg previstos' },
+  com_desvio: { icone: TriangleAlert, cor: 'text-amber-600', rotulo: 'Com desvio', descricao: 'recebida em outro dia ou com outro kg' },
+  nao_prevista: { icone: CirclePlus, cor: 'text-blue-700', rotulo: 'Não prevista', descricao: 'recebida sem previsão' },
+  aguardando: { icone: Clock, cor: 'text-suave', rotulo: 'Aguardando', descricao: 'prevista, ainda não chegou' },
+  atrasada: { icone: CircleX, cor: 'text-red-600', rotulo: 'Atrasada', descricao: 'passou do dia previsto e não chegou' },
+  previsto_entregue: { icone: ArrowRightLeft, cor: 'text-suave', rotulo: 'Entregue em outro dia', descricao: 'dia previsto; a entrega está no dia real' },
 };
+
+const RECEBIDA: Marca[] = ['recebida', 'com_desvio', 'nao_prevista'];
 
 interface MarcaChegada {
   dia: string;
   marca: Marca;
   erva: string;
+  codigo: string;
   kg: string;
   titulo: string;
 }
@@ -47,14 +54,14 @@ export function marcasDeChegada(chegadas: Chegada[]): MarcaChegada[] {
     const erva = c.erva.nome;
     if (c.data_prevista === null) {
       for (const r of c.recebimentos) {
-        marcas.push({ dia: r.data_recebimento, marca: 'nao_prevista', erva, kg: r.kg_fresco,
+        marcas.push({ dia: r.data_recebimento, marca: 'nao_prevista', erva, codigo: c.erva.codigo, kg: r.kg_fresco,
           titulo: `Chegada não prevista de ${erva}: ${formatarKg(r.kg_fresco)}` });
       }
       continue;
     }
     const previsto = `${formatarKg(c.kg_previsto ?? 0)} previstos para ${formatarData(c.data_prevista)}`;
     if (c.recebimentos.length === 0) {
-      marcas.push({ dia: c.data_prevista, marca: c.situacao === 'atrasada' ? 'atrasada' : 'aguardando', erva,
+      marcas.push({ dia: c.data_prevista, marca: c.situacao === 'atrasada' ? 'atrasada' : 'aguardando', erva, codigo: c.erva.codigo,
         kg: c.kg_previsto ?? '0', titulo: `Chegada prevista de ${erva}: ${previsto}${c.situacao === 'atrasada' ? ' (não chegou)' : ''}` });
       continue;
     }
@@ -63,12 +70,12 @@ export function marcasDeChegada(chegadas: Chegada[]): MarcaChegada[] {
       const noDia = r.data_recebimento === c.data_prevista;
       const desvios = [noDia ? '' : 'em outro dia', semDesvio ? '' : `desvio de ${formatarKg(c.desvio_kg ?? 0)} na previsão`]
         .filter(Boolean).join(', ');
-      marcas.push({ dia: r.data_recebimento, marca: noDia && semDesvio ? 'recebida' : 'com_desvio', erva, kg: r.kg_fresco,
+      marcas.push({ dia: r.data_recebimento, marca: noDia && semDesvio ? 'recebida' : 'com_desvio', erva, codigo: c.erva.codigo, kg: r.kg_fresco,
         titulo: `Recebidos ${formatarKg(r.kg_fresco)} de ${erva} (${previsto})${desvios ? `: ${desvios}` : ''}` });
     }
     if (!c.recebimentos.some((r) => r.data_recebimento === c.data_prevista)) {
       const dias = c.recebimentos.map((r) => formatarData(r.data_recebimento)).join(', ');
-      marcas.push({ dia: c.data_prevista, marca: 'previsto_entregue', erva, kg: c.kg_previsto ?? '0',
+      marcas.push({ dia: c.data_prevista, marca: 'previsto_entregue', erva, codigo: c.erva.codigo, kg: c.kg_previsto ?? '0',
         titulo: `${erva}: ${previsto}, entregue em ${dias}` });
     }
   }
@@ -86,8 +93,6 @@ export default function CalendarioCronograma({ dados }: { dados: CronogramaT }) 
   const dias: string[] = [];
   for (let t = primeiro; t <= ultimo; t += DIA_MS) dias.push(iso(t));
 
-  const ervas = [...new Set(dados.alocacoes.map((a) => a.erva))].sort();
-  const cor = (erva: string) => CORES_ERVA[ervas.indexOf(erva) % CORES_ERVA.length];
 
   const planoDoDia = (d: string) => dados.vigencia.find((t) => t.inicio <= d && d <= t.fim);
   // Secagem do dia somada por secador × erva (cada alocação é um lote/demanda)
@@ -121,7 +126,8 @@ export default function CalendarioCronograma({ dados }: { dados: CronogramaT }) 
           const plano = planoDoDia(d);
           const itens = secagem(d);
           const cheg = chegadas(d);
-          const vazio = itens.length === 0 && cheg.length === 0;
+          const parados = bloqueiosNoDia(dados.bloqueios, d);
+          const vazio = itens.length === 0 && cheg.length === 0 && parados.length === 0;
           return (
             <div
               key={d}
@@ -142,30 +148,56 @@ export default function CalendarioCronograma({ dados }: { dados: CronogramaT }) 
                   </span>
                 )}
               </div>
+              {parados.map((b) => (
+                <div
+                  key={`m${b.secador}`}
+                  title={tituloBloqueio(b)}
+                  data-manutencao={b.secador}
+                  className={`flex items-center gap-1 rounded-md border border-red-300 px-1.5 py-0.5 text-[11px] font-semibold text-red-800 ${HACHURA_MANUTENCAO}`}
+                >
+                  <Wrench aria-hidden="true" className="size-3 shrink-0" />
+                  <span className="truncate">{b.secador} · manutenção</span>
+                </div>
+              ))}
               {itens.map((i) => (
                 <div
                   key={`${i.secador}-${i.erva}`}
                   title={`${i.secador}: ${i.erva}, ${formatarKg(i.kg)} de fresco`}
-                  className="rounded-md px-1.5 py-1 text-[11px] leading-tight text-white shadow-suave transition-transform duration-200 hover:-translate-y-px"
-                  style={{ backgroundColor: cor(i.erva) }}
+                  className="rounded-md px-1.5 py-1 text-[11px] leading-tight shadow-suave transition-transform duration-200 hover:-translate-y-px"
+                  style={{ backgroundColor: corDaErva(i.erva).fundo, color: corDaErva(i.erva).texto }}
                 >
                   <b className="block truncate">{i.secador} · {i.erva}</b>
                   <span className="opacity-90">{formatarKg(i.kg)}</span>
                 </div>
               ))}
-              {cheg.map((m, k) => (
-                <div
-                  key={`c${k}`}
-                  title={m.titulo}
-                  data-marca={m.marca}
-                  className={`flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] ${COR_MARCA[m.marca]}`}
-                >
-                  <Truck aria-hidden="true" className="size-3 shrink-0" />
-                  <span className="truncate">
-                    {m.erva} {formatarKg(m.kg)}
-                  </span>
-                </div>
-              ))}
+              {cheg.map((m, k) => {
+                const cor = corDaErva(m.erva, m.codigo);
+                const situacao = SITUACAO[m.marca];
+                const Icone = situacao.icone;
+                const cheia = RECEBIDA.includes(m.marca);
+                return (
+                  <div
+                    key={`c${k}`}
+                    title={`${situacao.rotulo}. ${m.titulo}`}
+                    data-marca={m.marca}
+                    className={`flex items-center gap-1 rounded-md border-2 px-1 py-0.5 text-[11px] font-medium ${
+                      m.marca === 'previsto_entregue' ? 'border-dashed opacity-75' : ''
+                    }`}
+                    style={{
+                      borderColor: cor.fundo,
+                      backgroundColor: cheia ? cor.fundo : '#ffffff',
+                      color: cheia ? cor.texto : '#1c1b18',
+                    }}
+                  >
+                    <span className="flex size-4 shrink-0 items-center justify-center rounded-full bg-white">
+                      <Icone aria-label={situacao.rotulo} className={`size-3.5 ${situacao.cor}`} />
+                    </span>
+                    <span className="truncate">
+                      {m.erva} {formatarKg(m.kg)}
+                    </span>
+                  </div>
+                );
+              })}
             </div>
           );
         })}
@@ -176,18 +208,20 @@ export default function CalendarioCronograma({ dados }: { dados: CronogramaT }) 
       )}
       <Legenda
         itens={[
-          ...ervas.map((erva, i) => ({
-            amostra: <span className="block size-3 rounded-sm" style={{ backgroundColor: cor(erva) }} />,
-            rotulo: erva,
-            descricao: i === 0 ? 'cada bloco: secador · erva · kg de fresco' : undefined,
+          // Uma cor por erva, na secagem e nas chegadas; a situação da chegada vem no ícone
+          ...LEGENDA_CORES_ERVA.map(({ rotulo, cor }, i) => ({
+            amostra: <span className="block size-3 rounded-sm" style={{ backgroundColor: cor.fundo }} />,
+            rotulo,
+            descricao: i === 0 ? 'secagem (secador · erva · kg) e chegadas da erva' : undefined,
           })),
+          { amostra: 'border-2 border-cinza bg-white', rotulo: 'Chegada só no contorno', descricao: 'ainda não chegou (cheia = recebida)' },
           { amostra: 'bg-verde-100', rotulo: 'v1, v2…', descricao: 'plano aprovado que vale no dia' },
-          { amostra: 'border border-borda bg-white', rotulo: 'Caminhão', descricao: 'chegada prevista, ainda não recebida' },
-          { amostra: 'bg-verde-50 border border-verde-600/40', rotulo: 'Verde', descricao: 'recebida no dia e no kg previstos' },
-          { amostra: 'bg-amber-50 border border-amber-300', rotulo: 'Âmbar', descricao: 'recebida em outro dia ou com outro kg' },
-          { amostra: 'bg-blue-50 border border-blue-200', rotulo: 'Azul', descricao: 'recebida sem previsão' },
-          { amostra: 'bg-red-50 border border-red-300', rotulo: 'Vermelha', descricao: 'passou do dia previsto e não chegou' },
-          { amostra: 'border border-dashed border-borda bg-white', rotulo: 'Tracejada', descricao: 'dia previsto de uma entrega feita em outro dia' },
+          { amostra: `border border-red-300 ${HACHURA_MANUTENCAO}`, rotulo: 'Manutenção', descricao: 'secador parado no dia' },
+          ...Object.values(SITUACAO).map(({ icone: Icone, cor, rotulo, descricao }) => ({
+            amostra: <Icone className={`size-3.5 ${cor}`} />,
+            rotulo,
+            descricao,
+          })),
         ]}
       />
     </div>

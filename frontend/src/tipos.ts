@@ -243,6 +243,15 @@ export interface Kpis {
   perda_pct?: Record<string, number | null>;
 }
 
+/** Secador parado (manutenção, feriado...) de `inicio` a `fim` (inclusivo). */
+export interface BloqueioPeriodo {
+  /** Código do secador, como nas alocações. */
+  secador: string;
+  inicio: string;
+  fim: string;
+  motivo: string;
+}
+
 export interface ResultadoSimulacao {
   inicio: string;
   fim: string;
@@ -252,6 +261,8 @@ export interface ResultadoSimulacao {
   pendencias: Pendencia[];
   kpis: Kpis;
   avisos: string[];
+  /** Bloqueios que a simulação respeitou. */
+  bloqueios?: BloqueioPeriodo[];
 }
 
 export interface PlanoResumo {
@@ -314,4 +325,6 @@ export interface Cronograma {
   vigencia: TrechoVigente[];
   alocacoes: (Alocacao & { plano_id: number; versao: number })[];
   chegadas: Chegada[];
+  /** Secadores parados em algum dia do período. */
+  bloqueios: BloqueioPeriodo[];
 }

@@ -508,7 +508,9 @@ export default function CronogramaRecebimentos() {
             {visao === 'calendario' ? (
               <CalendarioCronograma dados={dados} />
             ) : (
-              dados.alocacoes.length > 0 && <Cronograma alocacoes={dados.alocacoes} />
+              (dados.alocacoes.length > 0 || dados.bloqueios.length > 0) && (
+                <Cronograma alocacoes={dados.alocacoes} bloqueios={dados.bloqueios} periodo={dados} />
+              )
             )}
           </Card>
 

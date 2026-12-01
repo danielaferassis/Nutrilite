@@ -83,7 +83,7 @@ describe('CalendarioCronograma', () => {
   it('entrega de previsão de fora do período aparece no dia em que chegou', () => {
     // Previsão para 27/11 (fora da tela de dezembro), entregue em 02/12
     const dados: Cronograma = {
-      de: '2026-12-01', ate: '2026-12-31', hoje: '2026-12-10', planos: [], vigencia: [], alocacoes: [],
+      de: '2026-12-01', ate: '2026-12-31', hoje: '2026-12-10', planos: [], vigencia: [], alocacoes: [], bloqueios: [],
       chegadas: [prevista({
         data_prevista: '2026-11-27', recebimentos: [entrega(1, '2026-12-02', '500.000')],
         kg_recebido: '500.000', desvio_kg: '0.000', situacao: 'recebida',
@@ -91,8 +91,48 @@ describe('CalendarioCronograma', () => {
     };
     render(<CalendarioCronograma dados={dados} />);
 
-    const marca = screen.getByTitle(/Recebidos 500 kg de Erva A \(500 kg previstos para 27\/11\/2026\): em outro dia/);
+    const marca = screen.getByTitle(/^Com desvio\. Recebidos 500 kg de Erva A \(500 kg previstos para 27\/11\/2026\): em outro dia/);
     expect(marca).toHaveAttribute('data-marca', 'com_desvio');
     expect(marca.closest('[class*="min-h-28"]')).toHaveTextContent('02/12');
+  });
+});
+
+describe('cores e manutenção no calendário', () => {
+  const base: Cronograma = {
+    de: '2026-12-01', ate: '2026-12-07', hoje: '2026-12-03', planos: [], vigencia: [], alocacoes: [], bloqueios: [], chegadas: [],
+  };
+  const comErva = (nome: string, codigo: string, campos: Partial<Chegada>) =>
+    prevista({ erva: { id: 2, codigo, nome }, ...campos });
+
+  it('a chegada tem a cor da erva e a situação no ícone', () => {
+    render(<CalendarioCronograma dados={{ ...base, chegadas: [
+      comErva('Agrião', 'AGRIAO', { recebimentos: [entrega(1, '2026-12-02', '500.000')], kg_recebido: '500.000', desvio_kg: '0.000', situacao: 'recebida' }),
+      comErva('Camomila', 'CAMOMILA', { data_prevista: '2026-12-01', situacao: 'atrasada' }),
+      comErva('Picão-preto', 'PICAO', { data_prevista: '2026-12-04' }),
+      comErva('Fibra de acerola', 'FIBRA', { data_prevista: '2026-12-05' }),
+    ] }} />);
+
+    const marca = (m: string) => document.querySelector(`[data-marca="${m}"]`) as HTMLElement;
+    // Recebida: bloco cheio na cor do agrião, ícone de recebida
+    expect(marca('recebida').style.backgroundColor).toBe('rgb(129, 191, 77)');
+    expect(marca('recebida')).toContainElement(screen.getByLabelText('Recebida'));
+    // Ainda não chegou: só o contorno na cor da erva
+    expect(marca('atrasada').style.borderColor).toBe('rgb(255, 153, 0)');
+    expect(marca('atrasada').style.backgroundColor).toBe('rgb(255, 255, 255)');
+    expect(marca('atrasada')).toContainElement(screen.getByLabelText('Atrasada'));
+    const aguardando = [...document.querySelectorAll<HTMLElement>('[data-marca="aguardando"]')].map((e) => e.style.borderColor);
+    expect(aguardando).toEqual(['rgb(0, 0, 0)', 'rgb(107, 104, 96)']); // picão preto; outra erva em cinza
+  });
+
+  it('secador em manutenção aparece em cada dia do bloqueio, com o motivo', () => {
+    render(<CalendarioCronograma dados={{ ...base, bloqueios: [
+      { secador: 'SCB01', inicio: '2026-11-28', fim: '2026-12-02', motivo: 'Manutenção planejada' },
+    ] }} />);
+
+    const dias = [...document.querySelectorAll('[data-manutencao="SCB01"]')];
+    // 30/11 e 01/12 e 02/12 (a grade começa na segunda 30/11)
+    expect(dias).toHaveLength(3);
+    expect(dias[0]).toHaveAttribute('title', 'SCB01 parado de 28/11/2026 a 02/12/2026: Manutenção planejada');
+    expect(dias[0]).toHaveTextContent('SCB01 · manutenção');
   });
 });
