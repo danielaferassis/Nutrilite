@@ -194,8 +194,8 @@ export default function DashboardPCP() {
             />
             {!semana.dados ? (
               <SkeletonTabela linhas={3} />
-            ) : semana.dados.alocacoes.length ? (
-              <Cronograma alocacoes={semana.dados.alocacoes} />
+            ) : semana.dados.alocacoes.length || semana.dados.bloqueios.length ? (
+              <Cronograma alocacoes={semana.dados.alocacoes} bloqueios={semana.dados.bloqueios} periodo={semana.dados} />
             ) : (
               <p className="rounded-lg border border-dashed border-borda bg-fundo px-4 py-8 text-center text-sm text-suave">
                 Nenhuma secagem aprovada para os próximos 7 dias.{' '}

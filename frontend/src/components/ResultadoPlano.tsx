@@ -11,6 +11,7 @@ import {
   Sprout,
   Target,
   TriangleAlert,
+  Wrench,
 } from 'lucide-react';
 import { Fragment } from 'react';
 
@@ -23,8 +24,9 @@ import {
   formatarKg,
   formatarPct,
 } from '../formatar';
+import { CorErva, corDaErva } from '../coresErva';
 import { baixarCsv, dataCsv, gerarCsv, numeroCsv } from '../exportar';
-import { Alocacao, Necessidade, ResultadoSimulacao, TipoPendencia } from '../tipos';
+import { Alocacao, BloqueioPeriodo, Necessidade, ResultadoSimulacao, TipoPendencia } from '../tipos';
 import {
   Alerta,
   Button,
@@ -48,9 +50,10 @@ const PENDENCIA: Record<TipoPendencia, { icone: LucideIcon; cor: string; etiquet
   saldo_nao_alocado: { icone: Info, cor: 'bg-blue-100 text-blue-800', etiqueta: 'azul' },
 };
 
-// Cores das ervas no cronograma: tons escuros o bastante para texto branco,
-// na família da marca. A ordem segue o código da erva, para não mudar entre telas.
-export const CORES_ERVA = ['#0b8355', '#5e8c0a', '#2e6f8e', '#8a6d1e', '#7a4e9c', '#b4532a', '#3f7d6e', '#4a5a1c'];
+// Listras do setup na cor do texto do bloco (escuro nas ervas claras)
+export const listraSetup = (cor: CorErva) => ({
+  backgroundImage: `repeating-linear-gradient(45deg,${cor.texto === '#ffffff' ? 'rgb(255 255 255/0.6)' : 'rgb(28 27 24/0.45)'} 0 3px,transparent 3px 6px)`,
+});
 
 const LISTRA_SETUP = 'bg-[repeating-linear-gradient(45deg,#6b6860_0_2px,transparent_2px_4px)]';
 
@@ -58,13 +61,51 @@ const LISTRA_SETUP = 'bg-[repeating-linear-gradient(45deg,#6b6860_0_2px,transpar
 const diaDaSemana = (iso: string) =>
   DIAS_SEMANA[(new Date(Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10))).getUTCDay() + 6) % 7];
 
+// Dias ISO de `de` a `ate` (inclusivos), sem passar pelo fuso do navegador
+const diasEntre = (de: string, ate: string) => {
+  const dias: string[] = [];
+  const fim = Date.UTC(+ate.slice(0, 4), +ate.slice(5, 7) - 1, +ate.slice(8, 10));
+  for (let t = Date.UTC(+de.slice(0, 4), +de.slice(5, 7) - 1, +de.slice(8, 10)); t <= fim; t += 86_400_000) {
+    dias.push(new Date(t).toISOString().slice(0, 10));
+  }
+  return dias;
+};
+
+/** Bloqueios (manutenção etc.) que valem no dia. */
+export const bloqueiosNoDia = (bloqueios: BloqueioPeriodo[], dia: string) =>
+  bloqueios.filter((b) => b.inicio <= dia && dia <= b.fim);
+
+export const tituloBloqueio = (b: BloqueioPeriodo) =>
+  `${b.secador} parado de ${formatarData(b.inicio)} a ${formatarData(b.fim)}: ${b.motivo}`;
+
+// Hachura vermelha dos dias de manutenção
+export const HACHURA_MANUTENCAO =
+  'bg-[repeating-linear-gradient(135deg,rgb(254_202_202/0.7)_0_6px,rgb(254_242_242)_6px_12px)]';
+
 /**
  * Cronograma em blocos: uma linha por secador, uma coluna por dia. Cada bloco é
  * uma erva no secador naquele dia; a faixa listrada marca que houve setup. Troca
  * de erva no mesmo dia empilha os blocos, na ordem em que entraram.
+ *
+ * Dia com o secador em manutenção (bloqueio) aparece hachurado em vermelho, com
+ * o motivo, em vez de "livre". Os dias do período com bloqueio entram mesmo sem
+ * alocação. Se o plano manda secar num dia bloqueado (bloqueio cadastrado depois
+ * da aprovação), o bloco ganha o aviso de conflito.
  */
-export function Cronograma({ alocacoes }: { alocacoes: Alocacao[] }) {
-  if (alocacoes.length === 0) {
+export function Cronograma({
+  alocacoes,
+  bloqueios = [],
+  periodo,
+}: {
+  alocacoes: Alocacao[];
+  bloqueios?: BloqueioPeriodo[];
+  /** Período mostrado: os dias de bloqueio fora dele não entram. */
+  periodo?: { de: string; ate: string };
+}) {
+  const diasBloqueados = periodo
+    ? diasEntre(periodo.de, periodo.ate).filter((dia) => bloqueiosNoDia(bloqueios, dia).length > 0)
+    : [];
+  if (alocacoes.length === 0 && diasBloqueados.length === 0) {
     return (
       <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed border-borda bg-fundo px-4 py-8 text-center text-sm text-suave">
         <CalendarRange aria-hidden="true" className="size-7 text-cinza" />
@@ -73,10 +114,18 @@ export function Cronograma({ alocacoes }: { alocacoes: Alocacao[] }) {
     );
   }
 
-  const secadores = [...new Set(alocacoes.map((a) => a.secador))].sort();
-  const dias = [...new Set(alocacoes.map((a) => a.dia))].sort();
+  const dias = [...new Set([...alocacoes.map((a) => a.dia), ...diasBloqueados])].sort();
+  const parado = (dia: string, secador: string) => bloqueiosNoDia(bloqueios, dia).find((b) => b.secador === secador);
+  const secadores = [
+    ...new Set([
+      ...alocacoes.map((a) => a.secador),
+      ...bloqueios.filter((b) => dias.some((dia) => parado(dia, b.secador))).map((b) => b.secador),
+    ]),
+  ].sort();
+  const emManutencao = new Set(secadores.filter((s) => dias.some((dia) => parado(dia, s))));
   const ervas = [...new Set(alocacoes.map((a) => a.erva))].sort();
-  const cor = (erva: string) => CORES_ERVA[ervas.indexOf(erva) % CORES_ERVA.length];
+  // Cor fixa por erva (escolha do cliente), a mesma das chegadas no calendário
+  const cor = (erva: string) => corDaErva(erva);
 
   // Pode haver mais de uma erva no dia, cada uma com várias linhas (lotes/demandas)
   const blocos = (dia: string, secador: string) => {
@@ -105,9 +154,31 @@ export function Cronograma({ alocacoes }: { alocacoes: Alocacao[] }) {
           ))}
           {secadores.map((secador) => (
             <Fragment key={secador}>
-              <div className="sticky left-0 z-10 flex items-center bg-white font-bold text-tinta">{secador}</div>
+              <div className="sticky left-0 z-10 flex items-center gap-1 bg-white font-bold text-tinta">
+                {secador}
+                {emManutencao.has(secador) && (
+                  <Wrench aria-label="tem manutenção no período" className="size-3.5 shrink-0 text-red-600" />
+                )}
+              </div>
               {dias.map((dia) => {
                 const doDia = blocos(dia, secador);
+                const bloqueio = parado(dia, secador);
+                if (doDia.length === 0 && bloqueio) {
+                  return (
+                    <div
+                      key={dia}
+                      title={tituloBloqueio(bloqueio)}
+                      data-manutencao={secador}
+                      className={`flex min-h-14 flex-col justify-center gap-0.5 rounded-lg border border-red-300 px-2 py-1.5 text-red-800 ${HACHURA_MANUTENCAO}`}
+                    >
+                      <span className="flex items-center gap-1 font-bold uppercase tracking-wide">
+                        <Wrench aria-hidden="true" className="size-3.5 shrink-0" />
+                        Manutenção
+                      </span>
+                      <span className="truncate">{bloqueio.motivo}</span>
+                    </div>
+                  );
+                }
                 if (doDia.length === 0) {
                   return (
                     <div key={dia} className="flex min-h-14 items-center justify-center rounded-lg border border-dashed border-borda bg-fundo text-suave/70">
@@ -117,17 +188,28 @@ export function Cronograma({ alocacoes }: { alocacoes: Alocacao[] }) {
                 }
                 return (
                   <div key={dia} className="flex flex-col gap-1">
+                    {bloqueio && (
+                      <span
+                        title={`${tituloBloqueio(bloqueio)}. O plano manda secar neste dia: simule de novo.`}
+                        data-manutencao={secador}
+                        className="flex items-center gap-1 rounded-md border border-red-300 bg-red-50 px-1.5 py-0.5 font-semibold text-red-700"
+                      >
+                        <TriangleAlert aria-hidden="true" className="size-3 shrink-0" />
+                        <span className="truncate">Em manutenção</span>
+                      </span>
+                    )}
                     {doDia.map((b, i) => (
                       <div
                         key={b.erva}
                         title={`${b.erva} no ${secador} em ${formatarData(dia)}: ${formatarKg(b.kg)}, ${formatarHoras(b.secagem)} de secagem e ${formatarHoras(b.setup)} de setup`}
-                        className="relative flex min-h-14 flex-1 flex-col justify-between overflow-hidden rounded-lg py-1.5 pr-2 pl-3 text-white shadow-suave transition-all duration-200 ease-suave hover:z-10 hover:-translate-y-0.5 hover:scale-[1.02] hover:shadow-elevada"
-                        style={{ backgroundColor: cor(b.erva) }}
+                        className="relative flex min-h-14 flex-1 flex-col justify-between overflow-hidden rounded-lg py-1.5 pr-2 pl-3 shadow-suave transition-all duration-200 ease-suave hover:z-10 hover:-translate-y-0.5 hover:scale-[1.02] hover:shadow-elevada"
+                        style={{ backgroundColor: cor(b.erva).fundo, color: cor(b.erva).texto }}
                       >
                         {b.setup > 0 && (
                           <span
                             aria-hidden="true"
-                            className="absolute inset-y-0 left-0 w-1.5 bg-[repeating-linear-gradient(45deg,rgb(255_255_255/0.6)_0_3px,transparent_3px_6px)]"
+                            className="absolute inset-y-0 left-0 w-1.5"
+                            style={listraSetup(cor(b.erva))}
                           />
                         )}
                         <span className="truncate font-semibold">{i > 0 && '↳ '}{b.erva}</span>
@@ -144,7 +226,7 @@ export function Cronograma({ alocacoes }: { alocacoes: Alocacao[] }) {
       <Legenda
         itens={[
           ...ervas.map((erva) => ({
-            amostra: <span className="block size-3 rounded-sm" style={{ backgroundColor: cor(erva) }} />,
+            amostra: <span className="block size-3 rounded-sm" style={{ backgroundColor: cor(erva).fundo }} />,
             rotulo: erva,
           })),
           {
@@ -156,6 +238,11 @@ export function Cronograma({ alocacoes }: { alocacoes: Alocacao[] }) {
             amostra: 'border border-dashed border-cinza bg-fundo',
             rotulo: 'Livre',
             descricao: 'secador sem erva programada no dia',
+          },
+          {
+            amostra: `border border-red-300 ${HACHURA_MANUTENCAO}`,
+            rotulo: 'Manutenção',
+            descricao: 'secador parado no dia (bloqueio), com o motivo',
           },
           { amostra: 'bg-verde-700', rotulo: 'Bloco', descricao: 'kg de fresco · horas de secagem + setup' },
         ]}
@@ -431,7 +518,11 @@ export default function ResultadoPlano({
             titulo="Programação da secagem"
             descricao="Cada bloco é uma erva no secador naquele dia."
           />
-          <Cronograma alocacoes={resultado.alocacoes} />
+          <Cronograma
+            alocacoes={resultado.alocacoes}
+            bloqueios={resultado.bloqueios}
+            periodo={{ de: resultado.inicio, ate: resultado.fim }}
+          />
         </Card>
         <Pendencias resultado={resultado} />
       </div>

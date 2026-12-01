@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ResultadoSimulacao } from '../tipos';
 import { capturarDownloads } from '../test/download';
-import ResultadoPlano from './ResultadoPlano';
+import ResultadoPlano, { Cronograma } from './ResultadoPlano';
 
 // Dados fictícios: plano de 01/12 a 07/12
 const alocacao = (demanda_id: string | null, kg_fresco: number) => ({
@@ -124,5 +124,49 @@ describe('ResultadoPlano', () => {
       expect(linhas[2]).toBe('2;ERVA-A;80;Desidratado;400;06/12/2026;100;300;Atraso');
       expect(linhas[3]).toBe('3;ERVA-A;120;Desidratado;600;10/12/2026;200;400;Continua no próximo plano');
     });
+  });
+});
+
+describe('Cronograma por secador com manutenção', () => {
+  it('dia em manutenção mostra o motivo em vez de "livre", também sem alocação', () => {
+    render(<Cronograma
+      alocacoes={[alocacao('1', 500)]}
+      bloqueios={[{ secador: 'SEC-2', inicio: '2026-11-30', fim: '2026-12-03', motivo: 'Manutenção planejada' }]}
+      periodo={{ de: '2026-12-01', ate: '2026-12-07' }}
+    />);
+
+    // SEC-2 não tem alocação, mas está parado: entra na grade, em 01/12, 02/12 e 03/12
+    const dias = [...document.querySelectorAll('[data-manutencao="SEC-2"]')];
+    expect(dias).toHaveLength(3);
+    expect(dias[0]).toHaveTextContent('ManutençãoManutenção planejada');
+    expect(dias[0]).toHaveAttribute('title', 'SEC-2 parado de 30/11/2026 a 03/12/2026: Manutenção planejada');
+    expect(screen.getByLabelText('tem manutenção no período')).toBeInTheDocument();
+    // Os dias sem nada no SEC-1 continuam "livre"
+    expect(screen.getAllByText('livre')).toHaveLength(2);
+  });
+
+  it('plano que manda secar num dia bloqueado mostra o conflito', () => {
+    render(<Cronograma
+      alocacoes={[alocacao('1', 500)]}
+      bloqueios={[{ secador: 'SEC-1', inicio: '2026-12-02', fim: '2026-12-02', motivo: 'Quebra' }]}
+      periodo={{ de: '2026-12-01', ate: '2026-12-07' }}
+    />);
+
+    expect(screen.getByText('Em manutenção').closest('[title]')).toHaveAttribute(
+      'title', 'SEC-1 parado de 02/12/2026 a 02/12/2026: Quebra. O plano manda secar neste dia: simule de novo.',
+    );
+    expect(screen.getAllByText('ERVA-A').length).toBeGreaterThan(0); // bloco e legenda
+  });
+});
+
+describe('cores dos blocos de secagem', () => {
+  it('cada erva tem a cor do cliente, com texto legível', () => {
+    const bloco = (erva: string) => ({ ...alocacao('1', 100), erva });
+    render(<Cronograma alocacoes={[bloco('AGRIAO'), { ...bloco('SALSA'), secador: 'SEC-2' }, { ...bloco('ERVA-A'), secador: 'SEC-3' }]} />);
+
+    const estilo = (erva: string) => (screen.getByTitle(new RegExp(`^${erva} no`)) as HTMLElement).style;
+    expect([estilo('AGRIAO').backgroundColor, estilo('AGRIAO').color]).toEqual(['rgb(129, 191, 77)', 'rgb(28, 27, 24)']);
+    expect([estilo('SALSA').backgroundColor, estilo('SALSA').color]).toEqual(['rgb(39, 83, 23)', 'rgb(255, 255, 255)']);
+    expect(estilo('ERVA-A').backgroundColor).toBe('rgb(107, 104, 96)'); // erva sem cor definida: cinza
   });
 });
